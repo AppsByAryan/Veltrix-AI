@@ -192,7 +192,7 @@ fun VeltrixHomeScreen(
                         )
                     ) {
                         Text(
-                            text = if (authenticatedUser != null) "STAGE 6" else "PHASE 1",
+                            text = if (authenticatedUser != null) "CLOUD AI" else "PHASE 1",
                             style = MaterialTheme.typography.labelSmall,
                             color = ElectricCyan,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)

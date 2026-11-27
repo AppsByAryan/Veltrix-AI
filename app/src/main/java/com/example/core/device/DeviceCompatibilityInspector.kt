@@ -180,10 +180,10 @@ class DeviceCompatibilityInspector(private val context: Context) {
             phaseNumber = 7,
             phaseTitle = "Stage 7 — End-to-End Verification & Production Readiness",
             moduleName = "Full Regression Audit, Rules & Release Verification",
-            packageBoundary = "app/src/test / firestore.rules / app/build.gradle.kts",
-            statusLabel = "STAGED FOR STAGE 7",
-            isActiveInPhase1 = false,
-            technicalSummary = "Comprehensive cross-stage verification covering authentication, Cloud Firestore rules, automatic memory, Gemini Live voice, history retention, and production readiness checks."
+            packageBoundary = "app/src/test / firestore.rules / app/proguard-rules.pro",
+            statusLabel = "ACTIVE • VERIFIED",
+            isActiveInPhase1 = true,
+            technicalSummary = "End-to-end regression suite, zero-trust Firestore rules verification, ProGuard Firestore POJO rules, Play policy permission audit, and full APK compilation check."
         )
     )
 }

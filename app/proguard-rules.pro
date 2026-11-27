@@ -19,3 +19,12 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Preserve Cloud Firestore POJO domain models and @DocumentId / @PropertyName annotations
+# so R8 minification never breaks doc.toObject(...) deserialization in release builds.
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+-keep class com.example.domain.model.** { *; }
+-keepclassmembers class com.example.domain.model.** {
+    public <init>(...);
+    public *;
+}
