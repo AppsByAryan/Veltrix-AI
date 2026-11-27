@@ -22,11 +22,13 @@ import com.example.domain.model.UserProfile
 import com.google.firebase.Timestamp
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -58,16 +60,21 @@ class ConversationHistoryViewModel(
 ) : ViewModel() {
 
     private val mutationState = MutableStateFlow(ConversationMutationState())
+    private val streamRestartTrigger = MutableStateFlow(0)
     private var initialPruneExecuted = false
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private val profileFlow: StateFlow<UserProfile?> =
-        userRepository.observeUserProfile(authenticatedUser.uid)
-            .catch { error ->
-                val firestoreError = extractFirestoreException(error)
-                if (error is CancellationException && firestoreError == null) {
-                    throw error
-                }
-                emit(null)
+        streamRestartTrigger
+            .flatMapLatest {
+                userRepository.observeUserProfile(authenticatedUser.uid)
+                    .catch { error ->
+                        val firestoreError = extractFirestoreException(error)
+                        if (error is CancellationException && firestoreError == null) {
+                            throw error
+                        }
+                        emit(null)
+                    }
             }
             .stateIn(
                 scope = viewModelScope,
@@ -75,22 +82,26 @@ class ConversationHistoryViewModel(
                 initialValue = null
             )
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private val cloudConversationsStream: StateFlow<ConversationStreamState> =
-        conversationRepository.observeConversations(authenticatedUser.uid)
-            .map { records -> ConversationStreamState.Loaded(records) as ConversationStreamState }
-            .catch { error ->
-                val firestoreError = extractFirestoreException(error)
-                if (error is CancellationException && firestoreError == null) {
-                    throw error
-                }
-                emit(
-                    ConversationStreamState.Failed(
-                        friendlyFirestoreErrorMessage(
-                            firestoreError ?: error,
-                            fallback = "Unable to synchronise your conversation history."
+        streamRestartTrigger
+            .flatMapLatest {
+                conversationRepository.observeConversations(authenticatedUser.uid)
+                    .map { records -> ConversationStreamState.Loaded(records) as ConversationStreamState }
+                    .catch { error ->
+                        val firestoreError = extractFirestoreException(error)
+                        if (error is CancellationException && firestoreError == null) {
+                            throw error
+                        }
+                        emit(
+                            ConversationStreamState.Failed(
+                                friendlyFirestoreErrorMessage(
+                                    firestoreError ?: error,
+                                    fallback = "Unable to synchronise your conversation history."
+                                )
+                            )
                         )
-                    )
-                )
+                    }
             }
             .stateIn(
                 scope = viewModelScope,
@@ -281,21 +292,52 @@ class ConversationHistoryViewModel(
         }
     }
 
+    fun retrySync() {
+        mutationState.update { it.copy(errorMessage = null, statusMessage = null) }
+        streamRestartTrigger.update { it + 1 }
+    }
+
     /**
      * Clears all conversation history (both cloud-synced and session-only) without deleting
-     * persistent AI memories.
+     * persistent AI memories. Always clears local session-only records even when offline.
      */
     fun clearAllConversations() {
         viewModelScope.launch {
-            mutationState.update { it.copy(isMutating = true, errorMessage = null, statusMessage = null) }
+            val localCount = mutationState.value.sessionOnlyRecords.size
+            val currentPolicy = resolveCurrentPolicy()
+            val hasCloudRecords = (cloudConversationsStream.value as? ConversationStreamState.Loaded)
+                ?.records
+                ?.isNotEmpty() == true
+
+            mutationState.update {
+                it.copy(
+                    isMutating = true,
+                    sessionOnlyRecords = emptyList(),
+                    errorMessage = null,
+                    statusMessage = null
+                )
+            }
+
+            if (!currentPolicy.cloudSyncEnabled && !hasCloudRecords) {
+                mutationState.update {
+                    it.copy(
+                        isMutating = false,
+                        statusMessage = if (localCount > 0) {
+                            "Cleared $localCount session conversation${if (localCount == 1) "" else "s"}. Your persistent AI memories remain intact."
+                        } else {
+                            "Conversation history is already empty."
+                        }
+                    )
+                }
+                return@launch
+            }
+
             conversationRepository.clearAllConversations(authenticatedUser.uid).fold(
                 onSuccess = { deletedCloudCount ->
-                    val localCount = mutationState.value.sessionOnlyRecords.size
                     val total = deletedCloudCount + localCount
                     mutationState.update {
                         it.copy(
                             isMutating = false,
-                            sessionOnlyRecords = emptyList(),
                             statusMessage = if (total > 0) {
                                 "Cleared $total conversation${if (total == 1) "" else "s"}. Your persistent AI memories remain intact."
                             } else {
@@ -308,6 +350,11 @@ class ConversationHistoryViewModel(
                     mutationState.update {
                         it.copy(
                             isMutating = false,
+                            statusMessage = if (localCount > 0) {
+                                "Cleared $localCount local session conversation${if (localCount == 1) "" else "s"}."
+                            } else {
+                                null
+                            },
                             errorMessage = friendlyFirestoreErrorMessage(
                                 error,
                                 fallback = "Could not clear cloud conversation history."

@@ -144,7 +144,7 @@ fun VeltrixAuthScreen(
                     ) {
                         Column {
                             Text(
-                                text = "STAGE 1 • GOOGLE IDENTITY & FIREBASE AUTH",
+                                text = "GOOGLE IDENTITY • SECURE CLOUD SYNC",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ElectricCyan
                             )

@@ -37,6 +37,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Memory
@@ -107,6 +108,7 @@ fun VeltrixHomeScreen(
     profileUiState: UserProfileUiState = UserProfileUiState.Loading,
     memoryUiState: MemoryUiState = MemoryUiState.Loading,
     historyUiState: com.example.domain.model.ConversationHistoryUiState = com.example.domain.model.ConversationHistoryUiState.Loading,
+    isOnline: Boolean = true,
     isSpeaking: Boolean = false,
     streamingResponse: String = "",
     liveTranscript: String = "",
@@ -192,7 +194,7 @@ fun VeltrixHomeScreen(
                         )
                     ) {
                         Text(
-                            text = if (authenticatedUser != null) "CLOUD AI" else "PHASE 1",
+                            text = if (authenticatedUser != null) "CLOUD AI" else "STANDBY",
                             style = MaterialTheme.typography.labelSmall,
                             color = ElectricCyan,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -220,6 +222,42 @@ fun VeltrixHomeScreen(
                                 tint = MaterialTheme.colorScheme.onBackground
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // 1b. Truthful Offline Connectivity Banner (uses ConnectivityManager)
+        if (!isOnline) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = StatusWarningAmber.copy(alpha = 0.14f),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        StatusWarningAmber.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                        .testTag("home_offline_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CloudOff,
+                            contentDescription = "Offline status",
+                            tint = StatusWarningAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "You are offline. Cached profile and memories stay readable; live Gemini AI and cloud sync will resume when reconnected.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
             }

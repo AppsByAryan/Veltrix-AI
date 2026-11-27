@@ -16,11 +16,14 @@ import com.example.domain.model.UserProfile
 import com.example.domain.model.UserProfileConstraints
 import com.example.domain.model.UserProfileUiState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -55,27 +58,31 @@ class UserProfileViewModel(
 ) : ViewModel() {
 
     private val mutationStatus = MutableStateFlow(ProfileMutationStatus())
+    private val streamRestartTrigger = MutableStateFlow(0)
 
     // Two-tier Flow error unwrapping: CancellationException wrapping FirebaseFirestoreException
     // is caught and converted to Failed state rather than crashing Compose collection.
+    // flatMapLatest ensures tapping Retry Sync genuinely restarts a failed Firestore listener.
+    @OptIn(ExperimentalCoroutinesApi::class)
     private val snapshotStream: StateFlow<ProfileSnapshotStream> =
-        userRepository.observeUserProfile(authenticatedUser.uid)
-            .combine(MutableStateFlow(Unit)) { profile, _ ->
-                ProfileSnapshotStream.Loaded(profile) as ProfileSnapshotStream
-            }
-            .catch { error ->
-                val firestoreError = extractFirestoreException(error)
-                if (error is CancellationException && firestoreError == null) {
-                    throw error
-                }
-                emit(
-                    ProfileSnapshotStream.Failed(
-                        friendlyFirestoreErrorMessage(
-                            firestoreError ?: error,
-                            fallback = "Unable to stream your Cloud Firestore profile."
+        streamRestartTrigger
+            .flatMapLatest {
+                userRepository.observeUserProfile(authenticatedUser.uid)
+                    .map { profile -> ProfileSnapshotStream.Loaded(profile) as ProfileSnapshotStream }
+                    .catch { error ->
+                        val firestoreError = extractFirestoreException(error)
+                        if (error is CancellationException && firestoreError == null) {
+                            throw error
+                        }
+                        emit(
+                            ProfileSnapshotStream.Failed(
+                                friendlyFirestoreErrorMessage(
+                                    firestoreError ?: error,
+                                    fallback = "Unable to stream your Cloud Firestore profile."
+                                )
+                            )
                         )
-                    )
-                )
+                    }
             }
             .stateIn(
                 scope = viewModelScope,
@@ -123,6 +130,9 @@ class UserProfileViewModel(
     }
 
     fun ensureProfileSynced() {
+        if (snapshotStream.value is ProfileSnapshotStream.Failed) {
+            streamRestartTrigger.update { it + 1 }
+        }
         viewModelScope.launch {
             mutationStatus.update {
                 it.copy(

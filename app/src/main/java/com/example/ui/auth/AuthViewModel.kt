@@ -203,6 +203,30 @@ class AuthViewModel(
         }
 
         viewModelScope.launch {
+            // STEP 1: Verify recent login BEFORE permanently wiping Cloud Firestore data so
+            // cancelling or failing Google re-authentication never leaves the user with wiped data.
+            when (val preAuth = authRepository.ensureRecentLoginForDeletion(host)) {
+                is AuthActionResult.Success -> Unit
+                AuthActionResult.Cancelled -> {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            infoMessage = "Account deletion cancelled. Your cloud data was not modified."
+                        )
+                    }
+                    return@launch
+                }
+                is AuthActionResult.RequiresRecentLogin -> {
+                    _uiState.update { it.copy(isBusy = false, errorMessage = preAuth.message) }
+                    return@launch
+                }
+                is AuthActionResult.Failure -> {
+                    _uiState.update { it.copy(isBusy = false, errorMessage = preAuth.message) }
+                    return@launch
+                }
+            }
+
+            // STEP 2: Delete user-owned Firestore documents while request.auth.uid is still valid.
             if (onBeforeAuthDelete != null && currentUid != null) {
                 val cleanupResult = onBeforeAuthDelete(currentUid)
                 if (cleanupResult.isFailure) {
@@ -217,6 +241,7 @@ class AuthViewModel(
                 }
             }
 
+            // STEP 3: Delete Firebase Authentication account and clear Credential Manager state.
             when (val result = authRepository.deleteAccount(host)) {
                 is AuthActionResult.Success -> {
                     _uiState.update {

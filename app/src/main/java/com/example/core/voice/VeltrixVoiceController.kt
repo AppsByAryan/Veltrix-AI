@@ -238,6 +238,7 @@ class AndroidVeltrixVoiceController(
             }
             textToSpeech = null
             ttsReady = false
+            ttsInitFailed = false
         }
     }
 

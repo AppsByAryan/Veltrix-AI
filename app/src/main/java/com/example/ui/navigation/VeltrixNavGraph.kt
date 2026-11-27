@@ -25,6 +25,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +44,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.core.memory.MemoryRetrievalStatus
+import com.example.core.network.NetworkConnectivityMonitor
 import com.example.data.auth.ActivityAuthHost
 import com.example.domain.model.AuthState
 import com.example.domain.model.AuthenticatedUser
@@ -276,6 +278,16 @@ private fun VeltrixAuthenticatedWorkspace(
     onReplayOnboarding: () -> Unit
 ) {
     val navController = rememberNavController()
+    val context = LocalContext.current
+    val connectivityMonitor = remember(context.applicationContext) {
+        NetworkConnectivityMonitor(context.applicationContext)
+    }
+    DisposableEffect(connectivityMonitor) {
+        connectivityMonitor.start()
+        onDispose { connectivityMonitor.stop() }
+    }
+    val isOnline by connectivityMonitor.isOnline.collectAsStateWithLifecycle()
+
     val uiState by veltrixViewModel.uiState.collectAsStateWithLifecycle()
     val userSettings by veltrixViewModel.userSettings.collectAsStateWithLifecycle()
     val profileUiState by userProfileViewModel.uiState.collectAsStateWithLifecycle()
@@ -396,6 +408,7 @@ private fun VeltrixAuthenticatedWorkspace(
                             profileUiState = profileUiState,
                             memoryUiState = memoryUiState,
                             historyUiState = historyUiState,
+                            isOnline = isOnline,
                             isSpeaking = aiUiState.isSpeaking,
                             streamingResponse = aiUiState.streamingResponse,
                             liveTranscript = aiUiState.liveTranscript,
@@ -487,6 +500,7 @@ private fun VeltrixAuthenticatedWorkspace(
                                 aiConversationViewModel.clearAllConversations()
                             },
                             onDismissStatusMessages = conversationHistoryViewModel::clearStatusMessages,
+                            onRetrySync = conversationHistoryViewModel::retrySync,
                             onBack = {
                                 if (!navController.popBackStack()) {
                                     navigateTopLevel(VeltrixRoutes.ROUTE_HOME)

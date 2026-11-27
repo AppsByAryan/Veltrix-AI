@@ -51,6 +51,8 @@ interface AuthRepository {
     suspend fun signInWithGoogle(host: AuthHost): AuthActionResult
     suspend fun switchAccount(host: AuthHost): AuthActionResult
     suspend fun signOut(): Result<Unit>
+    suspend fun ensureRecentLoginForDeletion(host: AuthHost): AuthActionResult =
+        AuthActionResult.Success(currentUser)
     suspend fun deleteAccount(host: AuthHost): AuthActionResult
 }
 
@@ -175,8 +177,29 @@ class FirebaseAuthRepository(
     }
 
     /**
+     * Ensures the Firebase Auth session has a recent sign-in BEFORE permanent Firestore data
+     * cleanup executes. Prevents irreversible data loss if Firebase requires re-authentication
+     * and the user cancels or fails Google verification.
+     */
+    override suspend fun ensureRecentLoginForDeletion(host: AuthHost): AuthActionResult {
+        val activity = (host as? ActivityAuthHost)?.activity
+            ?: return AuthActionResult.Failure("Unable to verify account deletion right now.")
+
+        val user = auth.currentUser
+            ?: return AuthActionResult.Failure("No authenticated account found to delete.")
+
+        val lastSignInMs = user.metadata?.lastSignInTimestamp ?: 0L
+        val sessionAgeMs = System.currentTimeMillis() - lastSignInMs
+        if (lastSignInMs > 0L && sessionAgeMs in 0L until RECENT_LOGIN_WINDOW_MS) {
+            return AuthActionResult.Success(user.toAuthenticatedUser())
+        }
+
+        return reauthenticateCurrentUser(activity, user)
+    }
+
+    /**
      * Permanently deletes the signed-in Firebase Authentication account.
-     * Automatically re-authenticates via Google Sign-In if Firebase requires recent login.
+     * Automatically re-authenticates via Google Sign-In if Firebase still requires recent login.
      */
     override suspend fun deleteAccount(host: AuthHost): AuthActionResult {
         val activity = (host as? ActivityAuthHost)?.activity
@@ -195,7 +218,25 @@ class FirebaseAuthRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (_: FirebaseAuthRecentLoginRequiredException) {
-            reauthenticateAndDelete(activity, user)
+            val reauthResult = reauthenticateCurrentUser(activity, user)
+            if (reauthResult !is AuthActionResult.Success) {
+                return reauthResult
+            }
+            try {
+                user.delete().await()
+                withContext(NonCancellable) {
+                    clearCredentialStateSafely()
+                    auth.signOut()
+                }
+                AuthActionResult.Success(null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Account deletion after re-authentication failed", e)
+                AuthActionResult.Failure(
+                    e.localizedMessage ?: "Unable to delete account right now. Please try again."
+                )
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Account deletion failed", e)
             AuthActionResult.Failure(
@@ -204,7 +245,7 @@ class FirebaseAuthRepository(
         }
     }
 
-    private suspend fun reauthenticateAndDelete(
+    private suspend fun reauthenticateCurrentUser(
         activity: Activity,
         user: FirebaseUser
     ): AuthActionResult {
@@ -224,21 +265,16 @@ class FirebaseAuthRepository(
                 ?: return AuthActionResult.Failure("Unexpected credential type during verification.")
 
             user.reauthenticate(GoogleAuthProvider.getCredential(idToken, null)).await()
-            user.delete().await()
-            withContext(NonCancellable) {
-                clearCredentialStateSafely()
-                auth.signOut()
-            }
-            AuthActionResult.Success(null)
+            AuthActionResult.Success(user.toAuthenticatedUser())
         } catch (e: CancellationException) {
             throw e
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Re-authentication for account deletion cancelled: ${e.message}", e)
             AuthActionResult.Cancelled
         } catch (e: Exception) {
-            Log.e(TAG, "Re-authentication or account deletion failed", e)
+            Log.e(TAG, "Re-authentication for account deletion failed", e)
             AuthActionResult.Failure(
-                e.localizedMessage ?: "Account verification failed. Please sign in again and retry."
+                e.localizedMessage ?: "Account verification failed. Please sign in with the same Google account and retry."
             )
         }
     }
@@ -322,5 +358,6 @@ class FirebaseAuthRepository(
 
     private companion object {
         const val TAG = "Auth"
+        const val RECENT_LOGIN_WINDOW_MS = 4L * 60L * 1000L
     }
 }

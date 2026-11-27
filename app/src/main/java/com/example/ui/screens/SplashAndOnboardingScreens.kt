@@ -144,7 +144,7 @@ fun VeltrixSplashScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "PHASE 1 FOUNDATION • ENGINE READY",
+                text = "PERSONAL AI ASSISTANT • READY",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -280,7 +280,7 @@ fun VeltrixOnboardingScreen(
                     ) {
                         Column {
                             Text(
-                                text = "PHASE 1 FOUNDATION",
+                                text = "VELTRIX CORE",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = ElectricCyan
                             )

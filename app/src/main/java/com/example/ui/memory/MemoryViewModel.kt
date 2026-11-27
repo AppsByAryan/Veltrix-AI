@@ -20,12 +20,14 @@ import com.example.domain.model.MemorySource
 import com.example.domain.model.MemoryUiState
 import com.example.domain.model.UserProfile
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -65,6 +67,7 @@ class MemoryViewModel(
 ) : ViewModel() {
 
     private val localStatus = MutableStateFlow(MemoryLocalStatus())
+    private val streamRestartTrigger = MutableStateFlow(0)
     private var hasTriggeredAutoInit = false
     private var latestProfile: UserProfile? = null
 
@@ -76,22 +79,26 @@ class MemoryViewModel(
             initialValue = false
         )
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private val profileStream: StateFlow<MemoryProfileStream> =
-        userRepository.observeUserProfile(authenticatedUser.uid)
-            .map { profile -> MemoryProfileStream.Loaded(profile) as MemoryProfileStream }
-            .catch { error ->
-                val firestoreError = extractFirestoreException(error)
-                if (error is CancellationException && firestoreError == null) {
-                    throw error
-                }
-                emit(
-                    MemoryProfileStream.Failed(
-                        friendlyFirestoreErrorMessage(
-                            firestoreError ?: error,
-                            fallback = "Unable to observe memory settings from your cloud profile."
+        streamRestartTrigger
+            .flatMapLatest {
+                userRepository.observeUserProfile(authenticatedUser.uid)
+                    .map { profile -> MemoryProfileStream.Loaded(profile) as MemoryProfileStream }
+                    .catch { error ->
+                        val firestoreError = extractFirestoreException(error)
+                        if (error is CancellationException && firestoreError == null) {
+                            throw error
+                        }
+                        emit(
+                            MemoryProfileStream.Failed(
+                                friendlyFirestoreErrorMessage(
+                                    firestoreError ?: error,
+                                    fallback = "Unable to observe memory settings from your cloud profile."
+                                )
+                            )
                         )
-                    )
-                )
+                    }
             }
             .stateIn(
                 scope = viewModelScope,
@@ -99,22 +106,26 @@ class MemoryViewModel(
                 initialValue = MemoryProfileStream.Waiting
             )
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private val memoriesStream: StateFlow<MemoryListStream> =
-        memoryManager.observeUserMemories(authenticatedUser.uid)
-            .map { items -> MemoryListStream.Loaded(items) as MemoryListStream }
-            .catch { error ->
-                val firestoreError = extractFirestoreException(error)
-                if (error is CancellationException && firestoreError == null) {
-                    throw error
-                }
-                emit(
-                    MemoryListStream.Failed(
-                        friendlyFirestoreErrorMessage(
-                            firestoreError ?: error,
-                            fallback = "Unable to sync your saved AI memories."
+        streamRestartTrigger
+            .flatMapLatest {
+                memoryManager.observeUserMemories(authenticatedUser.uid)
+                    .map { items -> MemoryListStream.Loaded(items) as MemoryListStream }
+                    .catch { error ->
+                        val firestoreError = extractFirestoreException(error)
+                        if (error is CancellationException && firestoreError == null) {
+                            throw error
+                        }
+                        emit(
+                            MemoryListStream.Failed(
+                                friendlyFirestoreErrorMessage(
+                                    firestoreError ?: error,
+                                    fallback = "Unable to sync your saved AI memories."
+                                )
+                            )
                         )
-                    )
-                )
+                    }
             }
             .stateIn(
                 scope = viewModelScope,
@@ -172,6 +183,17 @@ class MemoryViewModel(
     }
 
     fun retryInitialization() {
+        localStatus.update { it.copy(initError = null, errorMessage = null) }
+        val needsStreamRestart = profileStream.value is MemoryProfileStream.Failed ||
+            memoriesStream.value is MemoryListStream.Failed ||
+            latestProfile == null
+
+        if (needsStreamRestart) {
+            hasTriggeredAutoInit = false
+            streamRestartTrigger.update { it + 1 }
+            return
+        }
+
         val profile = latestProfile ?: return
         hasTriggeredAutoInit = true
         viewModelScope.launch {

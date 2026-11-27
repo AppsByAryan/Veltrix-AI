@@ -2,6 +2,7 @@ package com.example.core.firebase
 
 import android.content.Context
 import android.util.Log
+import com.example.BuildConfig
 import com.example.R
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -47,9 +48,24 @@ fun extractFirestoreException(exception: Throwable): FirebaseFirestoreException?
         .firstOrNull()
 }
 
+internal fun sanitizeEmailForDiagnosticLog(
+    email: String?,
+    isDebugBuild: Boolean = BuildConfig.DEBUG
+): String? {
+    if (email.isNullOrBlank()) return null
+    if (isDebugBuild) return email
+    val atIndex = email.indexOf('@')
+    return if (atIndex > 0 && atIndex < email.lastIndex) {
+        "***@${email.substring(atIndex + 1)}"
+    } else {
+        "[redacted]"
+    }
+}
+
 /**
  * Logs structured Firestore diagnostic JSON to Logcat ("FirestoreError") for every failed
  * read, write, update, delete, or snapshot listener.
+ * Redacts personal email addresses in release builds to preserve user privacy.
  */
 fun handleFirestoreError(
     exception: Throwable,
@@ -66,13 +82,13 @@ fun handleFirestoreError(
     val providerInfoList = currentUser?.providerData?.map { provider ->
         JSONObject().apply {
             put("providerId", provider.providerId)
-            put("email", provider.email)
+            put("email", sanitizeEmailForDiagnosticLog(provider.email))
         }
     } ?: emptyList()
 
     val authInfoJson = JSONObject().apply {
         put("userId", currentUser?.uid)
-        put("email", currentUser?.email)
+        put("email", sanitizeEmailForDiagnosticLog(currentUser?.email))
         put("emailVerified", currentUser?.isEmailVerified)
         put("tenantId", currentUser?.tenantId)
         put("providerInfo", JSONArray(providerInfoList))

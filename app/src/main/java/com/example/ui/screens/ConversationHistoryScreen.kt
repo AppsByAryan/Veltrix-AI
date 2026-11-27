@@ -100,6 +100,7 @@ fun ConversationHistoryScreen(
     onClearAllConversations: () -> Unit,
     onDismissStatusMessages: () -> Unit,
     onBack: () -> Unit,
+    onRetrySync: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -284,6 +285,13 @@ fun ConversationHistoryScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            OutlinedButton(
+                                onClick = onRetrySync,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.testTag("history_retry_button")
+                            ) {
+                                Text("Retry Sync")
+                            }
                         }
                     }
                 }
