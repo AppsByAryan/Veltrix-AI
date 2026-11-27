@@ -60,6 +60,7 @@ import com.example.ui.profile.UserProfileViewModel
 import com.example.ui.screens.ArchitectureOverviewScreen
 import com.example.ui.screens.ConversationHistoryScreen
 import com.example.ui.screens.DeviceInfoScreen
+import com.example.ui.screens.MemoryManagementScreen
 import com.example.ui.screens.ScreenUnderstandingFoundationScreen
 import com.example.ui.screens.VeltrixAuthScreen
 import com.example.ui.screens.VeltrixHomeScreen
@@ -74,6 +75,7 @@ object VeltrixRoutes {
     const val ROUTE_AUTH = "google_auth"
     const val ROUTE_HOME = "home_assistant"
     const val ROUTE_CONVERSATION_HISTORY = "conversation_history"
+    const val ROUTE_MEMORY_MANAGEMENT = "memory_management"
     const val ROUTE_SCREEN_UNDERSTANDING = "screen_understanding"
     const val ROUTE_DEVICE_INFO = "device_information"
     const val ROUTE_ARCHITECTURE = "architecture_overview"
@@ -451,6 +453,11 @@ private fun VeltrixAuthenticatedWorkspace(
                                     launchSingleTop = true
                                 }
                             },
+                            onNavigateToMemoryManagement = {
+                                navController.navigate(VeltrixRoutes.ROUTE_MEMORY_MANAGEMENT) {
+                                    launchSingleTop = true
+                                }
+                            },
                             onNavigateToScreenUnderstanding = {
                                 navigateTopLevel(VeltrixRoutes.ROUTE_SCREEN_UNDERSTANDING)
                             },
@@ -480,6 +487,25 @@ private fun VeltrixAuthenticatedWorkspace(
                                 aiConversationViewModel.clearAllConversations()
                             },
                             onDismissStatusMessages = conversationHistoryViewModel::clearStatusMessages,
+                            onBack = {
+                                if (!navController.popBackStack()) {
+                                    navigateTopLevel(VeltrixRoutes.ROUTE_HOME)
+                                }
+                            }
+                        )
+                    }
+
+                    composable(VeltrixRoutes.ROUTE_MEMORY_MANAGEMENT) {
+                        MemoryManagementScreen(
+                            memoryUiState = memoryUiState,
+                            onToggleMemoryEnabled = memoryViewModel::setMemoryEnabled,
+                            onRetryMemoryInit = memoryViewModel::retryInitialization,
+                            onAddMemory = memoryViewModel::addManualMemory,
+                            onEditMemory = memoryViewModel::editMemory,
+                            onTogglePinMemory = memoryViewModel::togglePinMemory,
+                            onDeleteMemory = memoryViewModel::deleteMemory,
+                            onClearAllMemories = memoryViewModel::clearAllMemories,
+                            onDismissStatusMessages = memoryViewModel::clearStatusMessages,
                             onBack = {
                                 if (!navController.popBackStack()) {
                                     navigateTopLevel(VeltrixRoutes.ROUTE_HOME)
@@ -532,6 +558,11 @@ private fun VeltrixAuthenticatedWorkspace(
                             historyUiState = historyUiState,
                             onToggleMemoryEnabled = memoryViewModel::setMemoryEnabled,
                             onRetryMemoryInit = memoryViewModel::retryInitialization,
+                            onOpenMemoryManagement = {
+                                navController.navigate(VeltrixRoutes.ROUTE_MEMORY_MANAGEMENT) {
+                                    launchSingleTop = true
+                                }
+                            },
                             onDismissMemoryStatus = memoryViewModel::clearStatusMessages,
                             onUpdateHistoryRetentionPolicy = conversationHistoryViewModel::updateRetentionPolicy,
                             onOpenConversationHistory = {

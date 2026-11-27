@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Close
@@ -93,6 +94,7 @@ fun VeltrixSettingsScreen(
     historyUiState: ConversationHistoryUiState = ConversationHistoryUiState.Loading,
     onToggleMemoryEnabled: (Boolean) -> Unit = {},
     onRetryMemoryInit: () -> Unit = {},
+    onOpenMemoryManagement: () -> Unit = {},
     onDismissMemoryStatus: () -> Unit = {},
     onUpdateHistoryRetentionPolicy: (HistoryRetentionPolicy) -> Unit = {},
     onOpenConversationHistory: () -> Unit = {},
@@ -767,10 +769,30 @@ fun VeltrixSettingsScreen(
                             }
 
                             Text(
-                                text = stringResource(R.string.memory_stage6_hint),
+                                text = stringResource(R.string.memory_manage_all_hint),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+
+                            Button(
+                                onClick = onOpenMemoryManagement,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = VeltrixViolet,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_open_memory_manager_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.memory_manage_all_button))
+                            }
                         }
                     }
                 }

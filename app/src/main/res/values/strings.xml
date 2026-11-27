@@ -96,4 +96,27 @@
     <string name="history_no_matches_subtitle">Try clearing your search query or switching the Voice / Text filter.</string>
     <string name="history_settings_section_title">CONVERSATION HISTORY &amp; RETENTION</string>
     <string name="history_view_all_button">View All History</string>
+
+    <!-- Stage 6: Full Memory Management UI & Controls -->
+    <string name="memory_manage_all_button">Manage AI Memories</string>
+    <string name="memory_manage_all_hint">Inspect, add, edit, pin, delete individual memories, clear all memories, and review how VELTRIX memory works.</string>
+    <string name="memory_mgmt_title">AI Memory Management</string>
+    <string name="memory_mgmt_subtitle">Full control over persistent memories synced across your signed-in devices</string>
+    <string name="memory_mgmt_error_title">Memory Sync Interrupted</string>
+    <string name="memory_add_action">Add Memory</string>
+    <string name="memory_clear_all_action">Clear All</string>
+    <string name="memory_clear_all_title">Clear All Saved AI Memories?</string>
+    <string name="memory_clear_all_body">This permanently deletes all saved AI memories across your signed-in devices. Your conversation history will remain untouched.</string>
+    <string name="memory_clear_all_confirm_action">Clear All Memories</string>
+    <string name="memory_add_dialog_title">Add Personal Memory</string>
+    <string name="memory_edit_dialog_title">Edit Saved Memory</string>
+    <string name="memory_save_action">Save Memory</string>
+    <string name="memory_update_action">Update Memory</string>
+    <string name="memory_editor_field_label">What should VELTRIX remember?</string>
+    <string name="memory_search_placeholder">Search saved memories or categories…</string>
+    <string name="memory_empty_title">No Saved Memories Yet</string>
+    <string name="memory_empty_subtitle">VELTRIX automatically saves helpful preferences, learning goals, and ongoing projects as you chat—or you can add one directly above.</string>
+    <string name="memory_no_matches_title">No Matching Memories</string>
+    <string name="memory_no_matches_subtitle">Try clearing your search text or selecting a different category filter.</string>
+    <string name="memory_how_it_works_title">How VELTRIX AI Memory Works</string>
 </resources>

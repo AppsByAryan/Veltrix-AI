@@ -261,6 +261,54 @@ class MemoryManager(
         return candidates.distinctBy { MemorySafetyFilter.buildNormalizedKey(it.category, it.content) }
     }
 
+    /**
+     * Validates and updates an existing saved memory in Cloud Firestore.
+     * Enforces length bounds and sensitive-data filtering even during manual edits.
+     */
+    suspend fun editSavedMemory(
+        userId: String,
+        existing: MemoryItem,
+        newCategory: MemoryCategory,
+        newContent: String,
+        pinned: Boolean
+    ): Result<MemorySaveOutcome> {
+        val trimmed = newContent.trim()
+        if (trimmed.length !in MemoryConstraints.MIN_CONTENT_LENGTH..MemoryConstraints.MAX_CONTENT_LENGTH) {
+            return Result.success(
+                MemorySaveOutcome.RejectedInvalid(
+                    "Memory must be between ${MemoryConstraints.MIN_CONTENT_LENGTH} and ${MemoryConstraints.MAX_CONTENT_LENGTH} characters."
+                )
+            )
+        }
+
+        when (val safety = MemorySafetyFilter.inspect(trimmed)) {
+            is MemorySafetyResult.Blocked -> {
+                return Result.success(MemorySaveOutcome.RejectedSensitive(safety.reason))
+            }
+            MemorySafetyResult.Allowed -> Unit
+        }
+
+        val normalizedKey = MemorySafetyFilter.buildNormalizedKey(newCategory, trimmed)
+        return memoryRepository.updateMemory(
+            userId = userId,
+            memoryId = existing.id,
+            category = newCategory,
+            content = trimmed,
+            normalizedKey = normalizedKey,
+            confidence = existing.confidence,
+            pinned = pinned
+        ).map {
+            MemorySaveOutcome.UpdatedExisting(
+                existing.copy(
+                    category = newCategory.name,
+                    content = trimmed,
+                    normalizedKey = normalizedKey,
+                    pinned = pinned
+                )
+            )
+        }
+    }
+
     suspend fun deleteMemory(userId: String, memoryId: String): Result<Unit> =
         memoryRepository.deleteMemory(userId, memoryId)
 

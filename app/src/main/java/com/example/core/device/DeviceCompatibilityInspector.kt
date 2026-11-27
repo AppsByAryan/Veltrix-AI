@@ -172,9 +172,18 @@ class DeviceCompatibilityInspector(private val context: Context) {
             phaseTitle = "Stage 6 — Full Memory Management UI & Controls",
             moduleName = "Inspect, Edit, Pin, Delete & Clear-All Memory Studio",
             packageBoundary = "com.example.ui.screens / com.example.ui.memory",
-            statusLabel = "STAGED FOR STAGE 6",
+            statusLabel = "ACTIVE • VERIFIED",
+            isActiveInPhase1 = true,
+            technicalSummary = "Dedicated Memory Management screen with Memory On/Off control, search & category filters, add/edit/pin/delete individual memories, clear-all confirmation, and transparent explanation of how memory works."
+        ),
+        ArchitectureModuleStatus(
+            phaseNumber = 7,
+            phaseTitle = "Stage 7 — End-to-End Verification & Production Readiness",
+            moduleName = "Full Regression Audit, Rules & Release Verification",
+            packageBoundary = "app/src/test / firestore.rules / app/build.gradle.kts",
+            statusLabel = "STAGED FOR STAGE 7",
             isActiveInPhase1 = false,
-            technicalSummary = "Dedicated Memory Management screen with full inspection, inline editing, pinning, individual delete, clear-all confirmation, and transparent explanation of how memory works."
+            technicalSummary = "Comprehensive cross-stage verification covering authentication, Cloud Firestore rules, automatic memory, Gemini Live voice, history retention, and production readiness checks."
         )
     )
 }

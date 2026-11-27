@@ -127,6 +127,7 @@ fun VeltrixHomeScreen(
     onClearAllConversations: () -> Unit,
     onDismissBanner: () -> Unit,
     onNavigateToConversationHistory: () -> Unit = {},
+    onNavigateToMemoryManagement: () -> Unit = {},
     onNavigateToScreenUnderstanding: () -> Unit,
     onNavigateToDeviceInfo: () -> Unit,
     onNavigateToArchitecture: () -> Unit,
@@ -191,7 +192,7 @@ fun VeltrixHomeScreen(
                         )
                     ) {
                         Text(
-                            text = if (authenticatedUser != null) "STAGE 5" else "PHASE 1",
+                            text = if (authenticatedUser != null) "STAGE 6" else "PHASE 1",
                             style = MaterialTheme.typography.labelSmall,
                             color = ElectricCyan,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -391,7 +392,7 @@ fun VeltrixHomeScreen(
                             OutlinedButton(
                                 onClick = {
                                     onDismissMemoryNotice()
-                                    onNavigateToSettings()
+                                    onNavigateToMemoryManagement()
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier

@@ -12,8 +12,11 @@ import com.example.data.preferences.VeltrixPreferencesRepository
 import com.example.data.user.FirestoreUserRepository
 import com.example.data.user.UserRepository
 import com.example.domain.model.AuthenticatedUser
+import com.example.domain.model.MemoryCandidate
+import com.example.domain.model.MemoryCategory
 import com.example.domain.model.MemoryItem
 import com.example.domain.model.MemorySaveOutcome
+import com.example.domain.model.MemorySource
 import com.example.domain.model.MemoryUiState
 import com.example.domain.model.UserProfile
 import kotlinx.coroutines.CancellationException
@@ -311,6 +314,253 @@ class MemoryViewModel(
                     localStatus.update { it.copy(errorMessage = blockedReason) }
                 }
             }
+        }
+    }
+
+    /**
+     * Adds an explicit user-authored memory when Memory is enabled.
+     * Respects Memory On/Off, runs sensitive-data filtering, and confirms via Cloud Firestore.
+     */
+    fun addManualMemory(
+        category: MemoryCategory,
+        content: String,
+        pinned: Boolean = false
+    ) {
+        val ready = uiState.value as? MemoryUiState.Ready ?: return
+        if (!ready.memoryEnabled) {
+            localStatus.update {
+                it.copy(
+                    errorMessage = "AI Memory is currently paused. Turn Memory On to save new memories.",
+                    statusMessage = null
+                )
+            }
+            return
+        }
+
+        val trimmed = content.trim()
+        if (trimmed.length < com.example.domain.model.MemoryConstraints.MIN_CONTENT_LENGTH) {
+            localStatus.update {
+                it.copy(
+                    errorMessage = "Please enter at least ${com.example.domain.model.MemoryConstraints.MIN_CONTENT_LENGTH} characters.",
+                    statusMessage = null
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            localStatus.update { it.copy(isWorking = true, errorMessage = null, statusMessage = null) }
+            val candidate = MemoryCandidate(
+                category = category,
+                content = trimmed,
+                source = MemorySource.USER_EXPLICIT,
+                confidence = 1.0,
+                pinned = pinned
+            )
+            memoryManager.saveUsefulMemory(
+                userId = authenticatedUser.uid,
+                candidate = candidate,
+                memoryEnabled = ready.memoryEnabled,
+                existingMemories = ready.memories
+            ).fold(
+                onSuccess = { outcome ->
+                    when (outcome) {
+                        is MemorySaveOutcome.Saved -> localStatus.update {
+                            it.copy(
+                                isWorking = false,
+                                statusMessage = "Saved new memory to your synced VELTRIX profile."
+                            )
+                        }
+                        is MemorySaveOutcome.UpdatedExisting -> localStatus.update {
+                            it.copy(
+                                isWorking = false,
+                                statusMessage = "Updated existing matching memory in your synced profile."
+                            )
+                        }
+                        is MemorySaveOutcome.RejectedSensitive -> localStatus.update {
+                            it.copy(isWorking = false, errorMessage = outcome.reason)
+                        }
+                        is MemorySaveOutcome.RejectedInvalid -> localStatus.update {
+                            it.copy(isWorking = false, errorMessage = outcome.reason)
+                        }
+                        MemorySaveOutcome.SkippedDisabled -> localStatus.update {
+                            it.copy(
+                                isWorking = false,
+                                errorMessage = "AI Memory is paused; new memories cannot be created while paused."
+                            )
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    localStatus.update {
+                        it.copy(
+                            isWorking = false,
+                            errorMessage = friendlyFirestoreErrorMessage(
+                                error,
+                                fallback = "Could not save memory to Cloud Firestore."
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    /**
+     * Edits an existing saved memory after enforcing safety filtering and Firestore confirmation.
+     */
+    fun editMemory(
+        existing: MemoryItem,
+        newCategory: MemoryCategory,
+        newContent: String,
+        pinned: Boolean
+    ) {
+        viewModelScope.launch {
+            localStatus.update { it.copy(isWorking = true, errorMessage = null, statusMessage = null) }
+            memoryManager.editSavedMemory(
+                userId = authenticatedUser.uid,
+                existing = existing,
+                newCategory = newCategory,
+                newContent = newContent,
+                pinned = pinned
+            ).fold(
+                onSuccess = { outcome ->
+                    when (outcome) {
+                        is MemorySaveOutcome.UpdatedExisting,
+                        is MemorySaveOutcome.Saved -> localStatus.update {
+                            it.copy(
+                                isWorking = false,
+                                statusMessage = "Memory updated and synced across your signed-in devices."
+                            )
+                        }
+                        is MemorySaveOutcome.RejectedSensitive -> localStatus.update {
+                            it.copy(isWorking = false, errorMessage = outcome.reason)
+                        }
+                        is MemorySaveOutcome.RejectedInvalid -> localStatus.update {
+                            it.copy(isWorking = false, errorMessage = outcome.reason)
+                        }
+                        MemorySaveOutcome.SkippedDisabled -> localStatus.update {
+                            it.copy(isWorking = false)
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    localStatus.update {
+                        it.copy(
+                            isWorking = false,
+                            errorMessage = friendlyFirestoreErrorMessage(
+                                error,
+                                fallback = "Could not update saved memory."
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    /**
+     * Toggles priority pinning for a saved memory item.
+     */
+    fun togglePinMemory(existing: MemoryItem) {
+        val nextPinned = !existing.pinned
+        viewModelScope.launch {
+            localStatus.update { it.copy(isWorking = true, errorMessage = null, statusMessage = null) }
+            memoryManager.editSavedMemory(
+                userId = authenticatedUser.uid,
+                existing = existing,
+                newCategory = existing.resolvedCategory,
+                newContent = existing.content,
+                pinned = nextPinned
+            ).fold(
+                onSuccess = {
+                    localStatus.update {
+                        it.copy(
+                            isWorking = false,
+                            statusMessage = if (nextPinned) {
+                                "Pinned memory for priority context during conversations."
+                            } else {
+                                "Unpinned memory."
+                            }
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    localStatus.update {
+                        it.copy(
+                            isWorking = false,
+                            errorMessage = friendlyFirestoreErrorMessage(
+                                error,
+                                fallback = "Could not update memory pin state."
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    /**
+     * Deletes a single saved memory from Cloud Firestore without affecting conversation history.
+     */
+    fun deleteMemory(memoryId: String) {
+        viewModelScope.launch {
+            localStatus.update { it.copy(isWorking = true, errorMessage = null, statusMessage = null) }
+            memoryManager.deleteMemory(authenticatedUser.uid, memoryId).fold(
+                onSuccess = {
+                    localStatus.update {
+                        it.copy(
+                            isWorking = false,
+                            statusMessage = "Memory deleted across signed-in devices."
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    localStatus.update {
+                        it.copy(
+                            isWorking = false,
+                            errorMessage = friendlyFirestoreErrorMessage(
+                                error,
+                                fallback = "Could not delete memory."
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    /**
+     * Permanently clears all saved AI memories for the user while leaving conversation history untouched.
+     */
+    fun clearAllMemories() {
+        viewModelScope.launch {
+            localStatus.update { it.copy(isWorking = true, errorMessage = null, statusMessage = null) }
+            memoryManager.clearAllMemories(authenticatedUser.uid).fold(
+                onSuccess = { count ->
+                    localStatus.update {
+                        it.copy(
+                            isWorking = false,
+                            statusMessage = if (count > 0) {
+                                "Cleared $count saved AI memor${if (count == 1) "y" else "ies"}. Conversation history was not affected."
+                            } else {
+                                "No saved AI memories to clear."
+                            }
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    localStatus.update {
+                        it.copy(
+                            isWorking = false,
+                            errorMessage = friendlyFirestoreErrorMessage(
+                                error,
+                                fallback = "Could not clear saved memories."
+                            )
+                        )
+                    }
+                }
+            )
         }
     }
 
