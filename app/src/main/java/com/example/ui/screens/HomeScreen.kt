@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ScreenShare
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GraphicEq
@@ -78,9 +79,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.R
 import com.example.domain.model.ActionSafetyLevel
 import com.example.domain.model.AuthenticatedUser
 import com.example.domain.model.ConversationEntry
+import com.example.domain.model.MemoryUiState
 import com.example.domain.model.OrbState
 import com.example.domain.model.UserProfileUiState
 import com.example.domain.model.VeltrixUserSettings
@@ -102,6 +105,9 @@ fun VeltrixHomeScreen(
     userSettings: VeltrixUserSettings,
     authenticatedUser: AuthenticatedUser? = null,
     profileUiState: UserProfileUiState = UserProfileUiState.Loading,
+    memoryUiState: MemoryUiState = MemoryUiState.Loading,
+    onDismissMemoryNotice: () -> Unit = {},
+    onDismissMemoryStatus: () -> Unit = {},
     onSelectOrbState: (OrbState) -> Unit,
     onToggleVoiceSession: (Boolean) -> Unit,
     onToggleMute: () -> Unit,
@@ -174,7 +180,7 @@ fun VeltrixHomeScreen(
                         )
                     ) {
                         Text(
-                            text = if (authenticatedUser != null) "STAGE 2" else "PHASE 1",
+                            text = if (authenticatedUser != null) "STAGE 3" else "PHASE 1",
                             style = MaterialTheme.typography.labelSmall,
                             color = ElectricCyan,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -258,6 +264,16 @@ fun VeltrixHomeScreen(
                             accentColor = StatusReadyEmerald
                         )
                     }
+                    if (memoryUiState is MemoryUiState.Ready) {
+                        StatusBadgePill(
+                            label = if (memoryUiState.memoryEnabled) {
+                                "AI Memory • ${memoryUiState.memories.size}"
+                            } else {
+                                "AI Memory Paused"
+                            },
+                            accentColor = if (memoryUiState.memoryEnabled) VeltrixViolet else StatusWarningAmber
+                        )
+                    }
                     if (userSettings.educationModeEnabled) {
                         StatusBadgePill(
                             label = "Education Coach",
@@ -269,6 +285,129 @@ fun VeltrixHomeScreen(
                             label = "School Policy Guard",
                             accentColor = StatusReadyEmerald
                         )
+                    }
+                }
+            }
+        }
+
+        // Stage 3: Automatic AI Memory Personalisation Notice
+        if (memoryUiState is MemoryUiState.Ready && memoryUiState.showPersonalizationNotice) {
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                        .border(
+                            width = 1.dp,
+                            color = VeltrixViolet.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(20.dp)
+                        )
+                        .testTag("memory_personalization_notice_card"),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = VeltrixViolet,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = androidx.compose.ui.res.stringResource(R.string.memory_notice_title),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Text(
+                            text = androidx.compose.ui.res.stringResource(R.string.memory_notice_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Button(
+                                onClick = onDismissMemoryNotice,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = VeltrixViolet,
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("memory_notice_acknowledge_button")
+                            ) {
+                                Text(androidx.compose.ui.res.stringResource(R.string.memory_notice_acknowledge))
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    onDismissMemoryNotice()
+                                    onNavigateToSettings()
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("memory_notice_manage_button")
+                            ) {
+                                Text(androidx.compose.ui.res.stringResource(R.string.memory_notice_manage))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Optional Stage 3 Firestore-confirmed memory save / safety filter banner
+        if (memoryUiState is MemoryUiState.Ready &&
+            (memoryUiState.statusMessage != null || memoryUiState.errorMessage != null)
+        ) {
+            item {
+                val isError = memoryUiState.errorMessage != null
+                val msg = memoryUiState.errorMessage ?: memoryUiState.statusMessage.orEmpty()
+                val accent = if (isError) StatusErrorCoral else StatusReadyEmerald
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = accent.copy(alpha = 0.14f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                        .testTag("home_memory_feedback_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = onDismissMemoryStatus,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Dismiss memory update notice",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }

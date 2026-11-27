@@ -48,6 +48,12 @@ interface UserRepository {
         schoolModeRestricted: Boolean? = null
     ): Result<Unit>
 
+    suspend fun updateMemorySettings(
+        userId: String,
+        memoryEnabled: Boolean? = null,
+        memoryInitialized: Boolean? = null
+    ): Result<Unit>
+
     suspend fun deleteUserProfile(userId: String): Result<Unit>
 }
 
@@ -233,6 +239,33 @@ class FirestoreUserRepository(
         responseStyle?.let { updates["responseStyle"] = it.name }
         educationModeEnabled?.let { updates["educationModeEnabled"] = it }
         schoolModeRestricted?.let { updates["schoolModeRestricted"] = it }
+
+        if (updates.isEmpty()) {
+            return Result.success(Unit)
+        }
+        updates["updatedAt"] = FieldValue.serverTimestamp()
+
+        return try {
+            requireSignedInOwner(userId)
+            userDocRef(userId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun updateMemorySettings(
+        userId: String,
+        memoryEnabled: Boolean?,
+        memoryInitialized: Boolean?
+    ): Result<Unit> {
+        val path = userDocPath(userId)
+        val updates = mutableMapOf<String, Any>()
+        memoryEnabled?.let { updates["memoryEnabled"] = it }
+        memoryInitialized?.let { updates["memoryInitialized"] = it }
 
         if (updates.isEmpty()) {
             return Result.success(Unit)

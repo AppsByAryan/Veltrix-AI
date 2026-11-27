@@ -297,3 +297,186 @@ test("Rejects invalid enums, oversized strings, empty displayName, and future ti
     aliceRef.set(validCreatePayload(ALICE_UID, { updatedAt: futureDate }))
   );
 });
+
+// =============================================================================
+// 5. Stage 3 — /users/{userId}/memories/{memoryId} Security & Schema Bounds
+// =============================================================================
+
+function validMemoryPayload(uid, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    uid,
+    category: "LANGUAGE_STYLE",
+    content: "Prefers Hinglish explanations with balanced detail.",
+    normalizedKey: "language_style:profile_baseline",
+    source: "PROFILE_INIT",
+    confidence: 0.95,
+    pinned: false,
+    createdAt: now,
+    updatedAt: now,
+    lastReferencedAt: now,
+    ...overrides,
+  };
+}
+
+test("Stage 3: Unauthenticated client cannot read, list, create, update, or delete memories", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("memories")
+      .doc("init_language_style")
+      .set(validMemoryPayload(ALICE_UID));
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceMemories = unauthDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("memories");
+
+  await assertFails(aliceMemories.get());
+  await assertFails(aliceMemories.doc("init_language_style").get());
+  await assertFails(
+    aliceMemories.doc("unauth_mem").set(validMemoryPayload(ALICE_UID))
+  );
+  await assertFails(
+    aliceMemories.doc("init_language_style").update({
+      content: "Tampered",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(aliceMemories.doc("init_language_style").delete());
+});
+
+test("Stage 3: Authenticated owner can list empty memories, create, query ordered list, update, and delete", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const memoriesCol = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("memories");
+
+  // Empty subcollection list must succeed (no existing() inspection in allow list)
+  await assertSucceeds(memoriesCol.orderBy("updatedAt", "desc").get());
+
+  // Mirror Kotlin FirestoreMemoryRepository.saveMemory payload (NO @DocumentId 'id' field)
+  const memRef = memoriesCol.doc("init_language_style");
+  await assertSucceeds(memRef.set(validMemoryPayload(ALICE_UID)));
+
+  // Single get & ordered list matching Kotlin repository query succeed
+  await assertSucceeds(memRef.get());
+  await assertSucceeds(memoriesCol.orderBy("updatedAt", "desc").limit(50).get());
+
+  // Mirror Kotlin partial update (content, category, pinned, updatedAt, lastReferencedAt)
+  await assertSucceeds(
+    memRef.update({
+      category: "EDUCATIONAL_GOAL",
+      content: "Preparing for Class 12 Physics board exams with step-by-step practice.",
+      normalizedKey: "educational_goal:class_12_physics",
+      pinned: true,
+      updatedAt: new Date(Date.now() - 500),
+      lastReferencedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Owner deletion succeeds
+  await assertSucceeds(memRef.delete());
+});
+
+test("Stage 3: Cross-user isolation strictly blocks accessing or modifying another user's memories", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("users")
+      .doc(BOB_UID)
+      .collection("memories")
+      .doc("bob_mem_1")
+      .set(validMemoryPayload(BOB_UID, { content: "Bob is learning Rust." }));
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobMemories = aliceDb
+    .collection("users")
+    .doc(BOB_UID)
+    .collection("memories");
+
+  await assertFails(bobMemories.get());
+  await assertFails(bobMemories.doc("bob_mem_1").get());
+  await assertFails(
+    bobMemories.doc("injected").set(validMemoryPayload(BOB_UID))
+  );
+  await assertFails(
+    bobMemories.doc("bob_mem_1").update({
+      content: "Hijacked",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(bobMemories.doc("bob_mem_1").delete());
+
+  // Spoofing another UID inside own subcollection path is rejected
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("memories")
+      .doc("spoofed")
+      .set(validMemoryPayload(BOB_UID))
+  );
+});
+
+test("Stage 3: Memory schema enforces bounds, enums, immutability, no 'id' leakage, and non-future timestamps", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const memoriesCol = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("memories");
+
+  // Reject @DocumentId 'id' leakage and shadow fields
+  await assertFails(
+    memoriesCol.doc("m_id_leak").set(validMemoryPayload(ALICE_UID, { id: "m_id_leak" }))
+  );
+  await assertFails(
+    memoriesCol.doc("m_shadow").set(validMemoryPayload(ALICE_UID, { secretToken: "xyz" }))
+  );
+
+  // Reject invalid category / source / confidence / content bounds / future timestamp
+  await assertFails(
+    memoriesCol.doc("m_bad_cat").set(validMemoryPayload(ALICE_UID, { category: "PASSWORD" }))
+  );
+  await assertFails(
+    memoriesCol.doc("m_bad_src").set(validMemoryPayload(ALICE_UID, { source: "SCRAPED" }))
+  );
+  await assertFails(
+    memoriesCol.doc("m_short").set(validMemoryPayload(ALICE_UID, { content: "Hi" }))
+  );
+  await assertFails(
+    memoriesCol.doc("m_long").set(validMemoryPayload(ALICE_UID, { content: "X".repeat(501) }))
+  );
+  await assertFails(
+    memoriesCol.doc("m_conf").set(validMemoryPayload(ALICE_UID, { confidence: 1.5 }))
+  );
+  await assertFails(
+    memoriesCol
+      .doc("m_future")
+      .set(validMemoryPayload(ALICE_UID, { updatedAt: new Date(Date.now() + 60000) }))
+  );
+
+  // Seed valid memory and verify immutable uid / createdAt cannot be mutated
+  const memRef = memoriesCol.doc("m_valid");
+  await assertSucceeds(memRef.set(validMemoryPayload(ALICE_UID)));
+
+  await assertFails(
+    memRef.update({
+      uid: BOB_UID,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    memRef.update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+

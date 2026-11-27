@@ -49,6 +49,7 @@ import com.example.domain.model.VeltrixUserSettings
 import com.example.ui.VeltrixViewModel
 import com.example.ui.auth.AuthUiState
 import com.example.ui.auth.AuthViewModel
+import com.example.ui.memory.MemoryViewModel
 import com.example.ui.profile.UserProfileViewModel
 import com.example.ui.screens.ArchitectureOverviewScreen
 import com.example.ui.screens.DeviceInfoScreen
@@ -162,11 +163,19 @@ fun VeltrixAppRoot(
                                 initialSchoolMode = userSettings.schoolModeRestricted
                             )
                         )
+                        val memoryViewModel: MemoryViewModel = viewModel(
+                            key = "memory_${authState.user.uid}",
+                            factory = MemoryViewModel.provideFactory(
+                                context = context.applicationContext,
+                                authenticatedUser = authState.user
+                            )
+                        )
                         VeltrixAuthenticatedWorkspace(
                             authenticatedUser = authState.user,
                             authUiState = authUiState,
                             veltrixViewModel = veltrixViewModel,
                             userProfileViewModel = userProfileViewModel,
+                            memoryViewModel = memoryViewModel,
                             onSwitchAccount = {
                                 activity?.let { authViewModel.switchAccount(ActivityAuthHost(it)) }
                             },
@@ -178,7 +187,15 @@ fun VeltrixAppRoot(
                                     authViewModel.confirmDeleteAccount(
                                         host = ActivityAuthHost(it),
                                         onBeforeAuthDelete = {
-                                            userProfileViewModel.deleteCloudProfile()
+                                            val memCleanup = memoryViewModel.deleteAllMemoriesForAccountDeletion()
+                                            if (memCleanup.isFailure) {
+                                                Result.failure(
+                                                    memCleanup.exceptionOrNull()
+                                                        ?: IllegalStateException("Failed to remove saved AI memories.")
+                                                )
+                                            } else {
+                                                userProfileViewModel.deleteCloudProfile()
+                                            }
                                         }
                                     )
                                 }
@@ -212,6 +229,7 @@ private fun VeltrixAuthenticatedWorkspace(
     authUiState: AuthUiState,
     veltrixViewModel: VeltrixViewModel,
     userProfileViewModel: UserProfileViewModel,
+    memoryViewModel: MemoryViewModel,
     onSwitchAccount: () -> Unit,
     onSignOut: () -> Unit,
     onRequestDeleteAccount: () -> Unit,
@@ -224,6 +242,7 @@ private fun VeltrixAuthenticatedWorkspace(
     val uiState by veltrixViewModel.uiState.collectAsStateWithLifecycle()
     val userSettings by veltrixViewModel.userSettings.collectAsStateWithLifecycle()
     val profileUiState by userProfileViewModel.uiState.collectAsStateWithLifecycle()
+    val memoryUiState by memoryViewModel.uiState.collectAsStateWithLifecycle()
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -316,11 +335,20 @@ private fun VeltrixAuthenticatedWorkspace(
                             userSettings = userSettings,
                             authenticatedUser = authenticatedUser,
                             profileUiState = profileUiState,
+                            memoryUiState = memoryUiState,
+                            onDismissMemoryNotice = memoryViewModel::dismissPersonalizationNotice,
+                            onDismissMemoryStatus = memoryViewModel::clearStatusMessages,
                             onSelectOrbState = veltrixViewModel::setOrbState,
                             onToggleVoiceSession = veltrixViewModel::toggleVoicePreviewSession,
                             onToggleMute = veltrixViewModel::toggleMute,
                             onTextInputChanged = veltrixViewModel::onTextInputChanged,
-                            onSubmitPrompt = veltrixViewModel::submitTextPrompt,
+                            onSubmitPrompt = { promptOverride ->
+                                val rawText = (promptOverride ?: uiState.textInput).trim()
+                                veltrixViewModel.submitTextPrompt(promptOverride)
+                                if (rawText.isNotEmpty()) {
+                                    memoryViewModel.processUserMessageForMemory(rawText)
+                                }
+                            },
                             onDeleteConversation = veltrixViewModel::deleteConversation,
                             onClearAllConversations = veltrixViewModel::clearAllConversations,
                             onDismissBanner = veltrixViewModel::dismissBanner,
@@ -380,6 +408,10 @@ private fun VeltrixAuthenticatedWorkspace(
                             authenticatedUser = authenticatedUser,
                             authUiState = authUiState,
                             profileUiState = profileUiState,
+                            memoryUiState = memoryUiState,
+                            onToggleMemoryEnabled = memoryViewModel::setMemoryEnabled,
+                            onRetryMemoryInit = memoryViewModel::retryInitialization,
+                            onDismissMemoryStatus = memoryViewModel::clearStatusMessages,
                             onRetryProfileSync = userProfileViewModel::ensureProfileSynced,
                             onUpdateDisplayName = userProfileViewModel::updateDisplayName,
                             onUpdateResponseStyle = userProfileViewModel::updateResponseStyle,

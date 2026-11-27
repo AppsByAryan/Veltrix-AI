@@ -143,11 +143,11 @@ class DeviceCompatibilityInspector(private val context: Context) {
         ArchitectureModuleStatus(
             phaseNumber = 3,
             phaseTitle = "Stage 3 — Automatic AI Memory Initialisation",
-            moduleName = "MemoryRepository & MemoryManager",
-            packageBoundary = "com.example.data.memory / com.example.core.memory",
-            statusLabel = "STAGED FOR STAGE 3",
-            isActiveInPhase1 = false,
-            technicalSummary = "Automatic memory profile activation on Google Sign-In, duplicate prevention, selective structured memory extraction, and cross-device sync."
+            moduleName = "MemoryRepository, MemoryManager & Safety Filter",
+            packageBoundary = "com.example.data.memory / com.example.core.memory / com.example.ui.memory",
+            statusLabel = "ACTIVE • VERIFIED",
+            isActiveInPhase1 = true,
+            technicalSummary = "Automatic memory activation on Google Sign-In, returning-user preservation without duplicates, credential/PII safety filter, and cross-device Firestore sync at /users/{uid}/memories."
         ),
         ArchitectureModuleStatus(
             phaseNumber = 4,

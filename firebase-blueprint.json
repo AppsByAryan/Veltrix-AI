@@ -40,11 +40,11 @@
         },
         "memoryEnabled": {
           "type": "boolean",
-          "description": "Controls whether persistent AI memory is active (Stage 3+)."
+          "description": "Controls whether persistent AI memory is active. Disabling pauses new writes/reads without deleting saved memories."
         },
         "memoryInitialized": {
           "type": "boolean",
-          "description": "Tracks whether the automatic AI memory profile has been initialized (Stage 3+)."
+          "description": "Tracks whether the automatic AI memory profile has been initialized on Google Sign-In."
         },
         "educationModeEnabled": {
           "type": "boolean",
@@ -84,12 +84,88 @@
         "updatedAt",
         "lastSignInAt"
       ]
+    },
+    "MemoryItem": {
+      "title": "MemoryItem",
+      "description": "Structured, non-sensitive personalisation memory persisted under /users/{userId}/memories/{memoryId}. Separate from conversation history and filtered to exclude passwords, tokens, and financial credentials.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Immutable owner Firebase UID matching the parent /users/{userId} path."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "PREFERENCE",
+            "LANGUAGE_STYLE",
+            "INTEREST",
+            "LEARNING",
+            "EDUCATIONAL_GOAL",
+            "PROJECT",
+            "PERSONAL_FACT"
+          ],
+          "description": "Semantic memory category."
+        },
+        "content": {
+          "type": "string",
+          "description": "Concise non-sensitive personalisation statement (3 to 500 characters)."
+        },
+        "normalizedKey": {
+          "type": "string",
+          "description": "Deterministic deduplication key (1 to 160 characters) preventing duplicate memories."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["USER_EXPLICIT", "CONVERSATION", "PROFILE_INIT"],
+          "description": "Origin of the memory record."
+        },
+        "confidence": {
+          "type": "number",
+          "description": "Confidence score between 0.0 and 1.0."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the user pinned this memory for priority retrieval."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the memory was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest edit or reinforcement."
+        },
+        "lastReferencedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the memory was last retrieved for context."
+        }
+      },
+      "required": [
+        "uid",
+        "category",
+        "content",
+        "normalizedKey",
+        "source",
+        "confidence",
+        "pinned",
+        "createdAt",
+        "updatedAt",
+        "lastReferencedAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": "#/entities/UserProfile",
       "description": "Private UID-isolated user profile document strictly accessible only to the authenticated owner (request.auth.uid == userId). Collection-level listing is prohibited."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": "#/entities/MemoryItem",
+      "description": "Private UID-isolated persistent AI memories synchronised across authenticated devices. Strictly isolated to request.auth.uid == userId."
     }
   }
 }

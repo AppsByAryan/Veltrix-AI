@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.model.AssistantLanguage
 import com.example.domain.model.AuthenticatedUser
+import com.example.domain.model.MemoryUiState
 import com.example.domain.model.ResponseStyle
 import com.example.domain.model.ThemePreference
 import com.example.domain.model.UserProfileConstraints
@@ -86,6 +87,10 @@ fun VeltrixSettingsScreen(
     authenticatedUser: AuthenticatedUser? = null,
     authUiState: AuthUiState = AuthUiState(),
     profileUiState: UserProfileUiState = UserProfileUiState.Loading,
+    memoryUiState: MemoryUiState = MemoryUiState.Loading,
+    onToggleMemoryEnabled: (Boolean) -> Unit = {},
+    onRetryMemoryInit: () -> Unit = {},
+    onDismissMemoryStatus: () -> Unit = {},
     onRetryProfileSync: () -> Unit = {},
     onUpdateDisplayName: (String) -> Unit = {},
     onUpdateResponseStyle: (ResponseStyle) -> Unit = {},
@@ -591,6 +596,176 @@ fun VeltrixSettingsScreen(
                             text = stringResource(R.string.auth_delete_account),
                             color = StatusErrorCoral
                         )
+                    }
+                }
+            }
+        }
+
+        // 0b. Stage 3 — Automatic AI Memory & Cross-Device Sync Card
+        if (authenticatedUser != null) {
+            item {
+                SettingsSectionCard(title = stringResource(R.string.memory_section_title)) {
+                    when (memoryUiState) {
+                        MemoryUiState.Loading -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.testTag("settings_memory_loading")
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = VeltrixViolet
+                                )
+                                Text(
+                                    text = stringResource(R.string.memory_syncing_label),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        is MemoryUiState.Error -> {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.testTag("settings_memory_error")
+                            ) {
+                                Text(
+                                    text = memoryUiState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StatusErrorCoral
+                                )
+                                OutlinedButton(
+                                    onClick = onRetryMemoryInit,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("settings_memory_retry_button")
+                                ) {
+                                    Text(stringResource(R.string.profile_retry_sync))
+                                }
+                            }
+                        }
+
+                        is MemoryUiState.Ready -> {
+                            val badgeAccent = if (memoryUiState.memoryEnabled) StatusReadyEmerald else VeltrixViolet
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = badgeAccent.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, badgeAccent.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_memory_status_badge")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CloudDone,
+                                        contentDescription = null,
+                                        tint = badgeAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = if (memoryUiState.memoryEnabled) {
+                                            "Active & Synced • ${memoryUiState.memories.size} saved"
+                                        } else {
+                                            "Paused • ${memoryUiState.memories.size} saved memories preserved"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = badgeAccent
+                                    )
+                                }
+                            }
+
+                            val memNotice = memoryUiState.errorMessage ?: memoryUiState.statusMessage
+                            if (memNotice != null) {
+                                val accent = if (memoryUiState.errorMessage != null) StatusErrorCoral else ElectricCyan
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = accent.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("settings_memory_feedback_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = memNotice,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = onDismissMemoryStatus,
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Dismiss memory status message",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            SettingsToggleRow(
+                                title = stringResource(R.string.memory_toggle_title),
+                                subtitle = stringResource(R.string.memory_toggle_subtitle),
+                                checked = memoryUiState.memoryEnabled,
+                                onCheckedChange = onToggleMemoryEnabled,
+                                testTag = "toggle_ai_memory"
+                            )
+
+                            if (memoryUiState.memories.isNotEmpty()) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("settings_memory_preview_list")
+                                ) {
+                                    Text(
+                                        text = "SYNCED MEMORIES PREVIEW (${memoryUiState.memories.size})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    memoryUiState.memories.take(5).forEach { item ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${item.resolvedCategory.label} • ${item.resolvedSource.label}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = ElectricCyan
+                                                )
+                                                Text(
+                                                    text = item.content,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = stringResource(R.string.memory_stage6_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }

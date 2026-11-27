@@ -289,6 +289,21 @@ class UserProfileViewModelTest {
             return Result.success(Unit)
         }
 
+        override suspend fun updateMemorySettings(
+            userId: String,
+            memoryEnabled: Boolean?,
+            memoryInitialized: Boolean?
+        ): Result<Unit> {
+            val existing = storedProfiles[userId] ?: return Result.failure(IllegalStateException("Missing"))
+            val updated = existing.copy(
+                memoryEnabled = memoryEnabled ?: existing.memoryEnabled,
+                memoryInitialized = memoryInitialized ?: existing.memoryInitialized
+            )
+            storedProfiles[userId] = updated
+            stream.value = updated
+            return Result.success(Unit)
+        }
+
         override suspend fun deleteUserProfile(userId: String): Result<Unit> {
             deleteCallCount++
             storedProfiles.remove(userId)

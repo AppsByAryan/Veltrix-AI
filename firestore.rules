@@ -56,6 +56,26 @@ service cloud.firestore {
       return style is string && style in ['BALANCED', 'CONCISE', 'DETAILED', 'EDUCATIONAL'];
     }
 
+    function isValidMemoryCategory(category) {
+      return category is string && category in [
+        'PREFERENCE',
+        'LANGUAGE_STYLE',
+        'INTEREST',
+        'LEARNING',
+        'EDUCATIONAL_GOAL',
+        'PROJECT',
+        'PERSONAL_FACT'
+      ];
+    }
+
+    function isValidMemorySource(source) {
+      return source is string && source in [
+        'USER_EXPLICIT',
+        'CONVERSATION',
+        'PROFILE_INIT'
+      ];
+    }
+
     // =========================================================================
     // Entity Schema Validation — UserProfile (/users/{userId})
     // =========================================================================
@@ -112,6 +132,54 @@ service cloud.firestore {
     }
 
     // =========================================================================
+    // Entity Schema Validation — MemoryItem (/users/{userId}/memories/{memoryId})
+    // =========================================================================
+    function isValidMemoryItem(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'category',
+          'content',
+          'normalizedKey',
+          'source',
+          'confidence',
+          'pinned',
+          'createdAt',
+          'updatedAt',
+          'lastReferencedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'category',
+          'content',
+          'normalizedKey',
+          'source',
+          'confidence',
+          'pinned',
+          'createdAt',
+          'updatedAt',
+          'lastReferencedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidMemoryCategory(data.category)
+        && data.content is string
+        && data.content.size() >= 3
+        && data.content.size() <= 500
+        && data.normalizedKey is string
+        && data.normalizedKey.size() >= 1
+        && data.normalizedKey.size() <= 160
+        && isValidMemorySource(data.source)
+        && data.confidence is number
+        && data.confidence >= 0.0
+        && data.confidence <= 1.0
+        && data.pinned is bool
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt)
+        && isValidTimestamp(data.lastReferencedAt);
+    }
+
+    // =========================================================================
     // /users/{userId} — Strictly UID-Isolated Personal Profiles
     // =========================================================================
     match /users/{userId} {
@@ -152,6 +220,42 @@ service cloud.firestore {
 
       // Owner can delete their own profile (used during permanent account deletion).
       allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
+
+      // =======================================================================
+      // /users/{userId}/memories/{memoryId} — Persistent AI Memory Subcollection
+      // =======================================================================
+      match /memories/{memoryId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(memoryId) && isOwner(userId);
+
+        // User-scoped subcollection list without inspecting existing() so empty collections succeed.
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId);
+
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(memoryId)
+          && isOwner(userId)
+          && isValidMemoryItem(incoming(), userId);
+
+        allow update: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(memoryId)
+          && isOwner(userId)
+          && isValidMemoryItem(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'category',
+            'content',
+            'normalizedKey',
+            'source',
+            'confidence',
+            'pinned',
+            'updatedAt',
+            'lastReferencedAt'
+          ]);
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(memoryId) && isOwner(userId);
+      }
     }
   }
 }

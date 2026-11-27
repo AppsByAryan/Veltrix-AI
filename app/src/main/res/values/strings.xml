@@ -57,4 +57,15 @@
     <string name="profile_save_name">Save Name</string>
     <string name="profile_response_style_title">Cloud Response Style</string>
     <string name="profile_security_footer">Secured by UID-isolated Cloud Firestore rules (request.auth.uid == userId). Other accounts cannot read, list, or modify your profile.</string>
+
+    <!-- Stage 3: Automatic AI Memory Initialisation -->
+    <string name="memory_notice_title">Personal AI Memory Activated</string>
+    <string name="memory_notice_body">VELTRIX saves useful information—such as your preferences, learning goals, and ongoing projects—to personalise future conversations across your signed-in devices. Passwords, OTPs, and financial credentials are never stored, and you stay in full control.</string>
+    <string name="memory_notice_acknowledge">Got it</string>
+    <string name="memory_notice_manage">Memory Settings</string>
+    <string name="memory_section_title">AUTOMATIC AI MEMORY • CROSS-DEVICE SYNC</string>
+    <string name="memory_toggle_title">Persistent AI Memory</string>
+    <string name="memory_toggle_subtitle">Automatically initialised on Google Sign-In. Turning Memory off stops new saves and retrieval without deleting your saved memories.</string>
+    <string name="memory_syncing_label">Initialising personal memory profile…</string>
+    <string name="memory_stage6_hint">Full inspect, edit, individual delete, and clear-all memory controls will be expanded in Stage 6.</string>
 </resources>

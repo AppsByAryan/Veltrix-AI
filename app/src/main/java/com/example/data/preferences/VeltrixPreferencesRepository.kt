@@ -93,6 +93,16 @@ class VeltrixPreferencesRepository(private val context: Context) {
         context.veltrixDataStore.edit { it[Keys.MINIMAL_DIAGNOSTICS] = minimal }
     }
 
+    fun memoryNoticeDismissedFlow(userId: String): Flow<Boolean> {
+        val key = booleanPreferencesKey("memory_notice_dismissed_$userId")
+        return context.veltrixDataStore.data.map { prefs -> prefs[key] ?: false }
+    }
+
+    suspend fun setMemoryNoticeDismissed(userId: String, dismissed: Boolean) {
+        val key = booleanPreferencesKey("memory_notice_dismissed_$userId")
+        context.veltrixDataStore.edit { it[key] = dismissed }
+    }
+
     suspend fun resetAllPreferences() {
         context.veltrixDataStore.edit { prefs ->
             val onboarding = prefs[Keys.ONBOARDING_COMPLETED] ?: true
