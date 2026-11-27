@@ -480,3 +480,195 @@ test("Stage 3: Memory schema enforces bounds, enums, immutability, no 'id' leaka
   );
 });
 
+// =============================================================================
+// 6. Stage 5 — /users/{userId}/conversations/{conversationId} & Retention Policy
+// =============================================================================
+
+function validConversationPayload(uid, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    uid,
+    title: "Newton's Second Law Review",
+    userPrompt: "Explain Newton's second law with an intuitive cricket example.",
+    assistantResponse: "Force equals mass times acceleration (F = ma). When a bowler bowls a heavier ball faster, it takes more force to stop.",
+    language: "ENGLISH",
+    safetyClassification: "LOW_RISK",
+    modeTag: "Gemini 3.8 • 2 mem",
+    sourceChannel: "VOICE",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+test("Stage 5: Unauthenticated client cannot read, list, create, update, or delete conversations", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("conversations")
+      .doc("conv_1")
+      .set(validConversationPayload(ALICE_UID));
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceConvs = unauthDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("conversations");
+
+  await assertFails(aliceConvs.get());
+  await assertFails(aliceConvs.doc("conv_1").get());
+  await assertFails(
+    aliceConvs.doc("conv_unauth").set(validConversationPayload(ALICE_UID))
+  );
+  await assertFails(
+    aliceConvs.doc("conv_1").update({
+      title: "Tampered",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(aliceConvs.doc("conv_1").delete());
+});
+
+test("Stage 5: Authenticated owner can list empty conversations, create, query ordered list, update title/retention, and delete", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceProfileRef = aliceDb.collection("users").doc(ALICE_UID);
+  const convsCol = aliceProfileRef.collection("conversations");
+
+  // Owner can set and update historyRetentionPolicy on /users/{uid}
+  await assertSucceeds(
+    aliceProfileRef.set(validCreatePayload(ALICE_UID, { historyRetentionPolicy: "DAYS_30" }))
+  );
+  await assertSucceeds(
+    aliceProfileRef.update({
+      historyRetentionPolicy: "DAYS_7",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Empty subcollection list succeeds
+  await assertSucceeds(convsCol.orderBy("createdAt", "desc").limit(100).get());
+
+  // Create mirroring FirestoreConversationRepository.saveConversation (no 'id' field)
+  const convRef = convsCol.doc("conv_sync_1");
+  await assertSucceeds(convRef.set(validConversationPayload(ALICE_UID)));
+
+  // Get & ordered query succeed
+  await assertSucceeds(convRef.get());
+  await assertSucceeds(convsCol.orderBy("createdAt", "desc").limit(100).get());
+
+  // Allowed partial update (title + updatedAt only)
+  await assertSucceeds(
+    convRef.update({
+      title: "Physics Revision — F = ma",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Owner delete succeeds
+  await assertSucceeds(convRef.delete());
+});
+
+test("Stage 5: Cross-user isolation strictly blocks reading, writing, or deleting another user's conversations", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("users")
+      .doc(BOB_UID)
+      .collection("conversations")
+      .doc("bob_conv_1")
+      .set(validConversationPayload(BOB_UID));
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobConvs = aliceDb
+    .collection("users")
+    .doc(BOB_UID)
+    .collection("conversations");
+
+  await assertFails(bobConvs.get());
+  await assertFails(bobConvs.doc("bob_conv_1").get());
+  await assertFails(
+    bobConvs.doc("injected").set(validConversationPayload(BOB_UID))
+  );
+  await assertFails(
+    bobConvs.doc("bob_conv_1").update({
+      title: "Hijacked",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(bobConvs.doc("bob_conv_1").delete());
+
+  // Spoofing Bob's UID inside Alice's own subcollection is denied
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("conversations")
+      .doc("spoofed")
+      .set(validConversationPayload(BOB_UID))
+  );
+});
+
+test("Stage 5: Conversation schema enforces bounds, enums, immutability, no 'id' leakage, and valid retention policy", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceProfileRef = aliceDb.collection("users").doc(ALICE_UID);
+  const convsCol = aliceProfileRef.collection("conversations");
+
+  // Invalid historyRetentionPolicy on profile rejected
+  await assertFails(
+    aliceProfileRef.set(validCreatePayload(ALICE_UID, { historyRetentionPolicy: "FOREVER_999" }))
+  );
+
+  // Reject @DocumentId 'id' leakage and shadow fields
+  await assertFails(
+    convsCol.doc("c_id").set(validConversationPayload(ALICE_UID, { id: "c_id" }))
+  );
+  await assertFails(
+    convsCol.doc("c_shadow").set(validConversationPayload(ALICE_UID, { audioRaw: "bytes" }))
+  );
+
+  // Reject invalid enums & oversized fields & future timestamp
+  await assertFails(
+    convsCol.doc("c_chan").set(validConversationPayload(ALICE_UID, { sourceChannel: "SMS" }))
+  );
+  await assertFails(
+    convsCol.doc("c_safe").set(validConversationPayload(ALICE_UID, { safetyClassification: "UNKNOWN" }))
+  );
+  await assertFails(
+    convsCol.doc("c_prompt").set(validConversationPayload(ALICE_UID, { userPrompt: "x".repeat(4001) }))
+  );
+  await assertFails(
+    convsCol.doc("c_reply").set(validConversationPayload(ALICE_UID, { assistantResponse: "y".repeat(8001) }))
+  );
+  await assertFails(
+    convsCol.doc("c_future").set(validConversationPayload(ALICE_UID, { createdAt: new Date(Date.now() + 60000) }))
+  );
+
+  // Seed valid conversation and verify immutable fields cannot be mutated
+  const convRef = convsCol.doc("c_valid");
+  await assertSucceeds(convRef.set(validConversationPayload(ALICE_UID)));
+
+  await assertFails(
+    convRef.update({
+      userPrompt: "Rewritten history",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    convRef.update({
+      uid: BOB_UID,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    convRef.update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+

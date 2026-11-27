@@ -58,6 +58,7 @@ data class UserProfile(
     val memoryInitialized: Boolean = false,
     val educationModeEnabled: Boolean = false,
     val schoolModeRestricted: Boolean = false,
+    val historyRetentionPolicy: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
     @ServerTimestamp val lastSignInAt: Timestamp? = null
@@ -67,6 +68,9 @@ data class UserProfile(
 
     val resolvedResponseStyle: ResponseStyle
         get() = ResponseStyle.fromFirestoreValue(responseStyle)
+
+    val resolvedHistoryRetentionPolicy: HistoryRetentionPolicy
+        get() = HistoryRetentionPolicy.fromFirestoreValue(historyRetentionPolicy)
 }
 
 /**

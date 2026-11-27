@@ -58,6 +58,8 @@ interface MemoryRepository {
     suspend fun deleteMemory(userId: String, memoryId: String): Result<Unit>
 
     suspend fun clearAllMemories(userId: String): Result<Int>
+
+    suspend fun touchLastReferenced(userId: String, memoryIds: List<String>): Result<Unit>
 }
 
 class FirestoreMemoryRepository(
@@ -285,6 +287,29 @@ class FirestoreMemoryRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun touchLastReferenced(userId: String, memoryIds: List<String>): Result<Unit> {
+        val validIds = memoryIds.filter { it.isNotBlank() }.distinct().take(10)
+        if (validIds.isEmpty()) return Result.success(Unit)
+        val path = memoriesPath(userId)
+        return try {
+            requireSignedInOwner(userId)
+            val batch = db.batch()
+            validIds.forEach { id ->
+                batch.update(
+                    memoriesCollection(userId).document(id),
+                    mapOf("lastReferencedAt" to FieldValue.serverTimestamp())
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

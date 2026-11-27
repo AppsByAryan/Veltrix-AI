@@ -42,16 +42,23 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.core.memory.MemoryRetrievalStatus
 import com.example.data.auth.ActivityAuthHost
 import com.example.domain.model.AuthState
 import com.example.domain.model.AuthenticatedUser
+import com.example.domain.model.ConversationHistoryUiState
+import com.example.domain.model.MemoryUiState
+import com.example.domain.model.UserProfileUiState
 import com.example.domain.model.VeltrixUserSettings
 import com.example.ui.VeltrixViewModel
+import com.example.ui.assistant.VeltrixAiConversationViewModel
 import com.example.ui.auth.AuthUiState
 import com.example.ui.auth.AuthViewModel
+import com.example.ui.conversations.ConversationHistoryViewModel
 import com.example.ui.memory.MemoryViewModel
 import com.example.ui.profile.UserProfileViewModel
 import com.example.ui.screens.ArchitectureOverviewScreen
+import com.example.ui.screens.ConversationHistoryScreen
 import com.example.ui.screens.DeviceInfoScreen
 import com.example.ui.screens.ScreenUnderstandingFoundationScreen
 import com.example.ui.screens.VeltrixAuthScreen
@@ -66,6 +73,7 @@ object VeltrixRoutes {
     const val ROUTE_ONBOARDING = "onboarding"
     const val ROUTE_AUTH = "google_auth"
     const val ROUTE_HOME = "home_assistant"
+    const val ROUTE_CONVERSATION_HISTORY = "conversation_history"
     const val ROUTE_SCREEN_UNDERSTANDING = "screen_understanding"
     const val ROUTE_DEVICE_INFO = "device_information"
     const val ROUTE_ARCHITECTURE = "architecture_overview"
@@ -170,12 +178,28 @@ fun VeltrixAppRoot(
                                 authenticatedUser = authState.user
                             )
                         )
+                        val aiConversationViewModel: VeltrixAiConversationViewModel = viewModel(
+                            key = "ai_conv_${authState.user.uid}",
+                            factory = VeltrixAiConversationViewModel.provideFactory(
+                                context = context.applicationContext,
+                                authenticatedUser = authState.user
+                            )
+                        )
+                        val conversationHistoryViewModel: ConversationHistoryViewModel = viewModel(
+                            key = "conv_history_${authState.user.uid}",
+                            factory = ConversationHistoryViewModel.provideFactory(
+                                context = context.applicationContext,
+                                authenticatedUser = authState.user
+                            )
+                        )
                         VeltrixAuthenticatedWorkspace(
                             authenticatedUser = authState.user,
                             authUiState = authUiState,
                             veltrixViewModel = veltrixViewModel,
                             userProfileViewModel = userProfileViewModel,
                             memoryViewModel = memoryViewModel,
+                            aiConversationViewModel = aiConversationViewModel,
+                            conversationHistoryViewModel = conversationHistoryViewModel,
                             onSwitchAccount = {
                                 activity?.let { authViewModel.switchAccount(ActivityAuthHost(it)) }
                             },
@@ -187,14 +211,23 @@ fun VeltrixAppRoot(
                                     authViewModel.confirmDeleteAccount(
                                         host = ActivityAuthHost(it),
                                         onBeforeAuthDelete = {
-                                            val memCleanup = memoryViewModel.deleteAllMemoriesForAccountDeletion()
-                                            if (memCleanup.isFailure) {
+                                            val historyCleanup =
+                                                conversationHistoryViewModel.deleteAllConversationsForAccountDeletion()
+                                            if (historyCleanup.isFailure) {
                                                 Result.failure(
-                                                    memCleanup.exceptionOrNull()
-                                                        ?: IllegalStateException("Failed to remove saved AI memories.")
+                                                    historyCleanup.exceptionOrNull()
+                                                        ?: IllegalStateException("Failed to remove synced conversation history.")
                                                 )
                                             } else {
-                                                userProfileViewModel.deleteCloudProfile()
+                                                val memCleanup = memoryViewModel.deleteAllMemoriesForAccountDeletion()
+                                                if (memCleanup.isFailure) {
+                                                    Result.failure(
+                                                        memCleanup.exceptionOrNull()
+                                                            ?: IllegalStateException("Failed to remove saved AI memories.")
+                                                    )
+                                                } else {
+                                                    userProfileViewModel.deleteCloudProfile()
+                                                }
                                             }
                                         }
                                     )
@@ -230,6 +263,8 @@ private fun VeltrixAuthenticatedWorkspace(
     veltrixViewModel: VeltrixViewModel,
     userProfileViewModel: UserProfileViewModel,
     memoryViewModel: MemoryViewModel,
+    aiConversationViewModel: VeltrixAiConversationViewModel,
+    conversationHistoryViewModel: ConversationHistoryViewModel,
     onSwitchAccount: () -> Unit,
     onSignOut: () -> Unit,
     onRequestDeleteAccount: () -> Unit,
@@ -243,6 +278,8 @@ private fun VeltrixAuthenticatedWorkspace(
     val userSettings by veltrixViewModel.userSettings.collectAsStateWithLifecycle()
     val profileUiState by userProfileViewModel.uiState.collectAsStateWithLifecycle()
     val memoryUiState by memoryViewModel.uiState.collectAsStateWithLifecycle()
+    val aiUiState by aiConversationViewModel.uiState.collectAsStateWithLifecycle()
+    val historyUiState by conversationHistoryViewModel.uiState.collectAsStateWithLifecycle()
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -330,28 +367,90 @@ private fun VeltrixAuthenticatedWorkspace(
                     modifier = Modifier.weight(1f)
                 ) {
                     composable(VeltrixRoutes.ROUTE_HOME) {
+                        val activeProfile = (profileUiState as? UserProfileUiState.Ready)?.profile
+                        val readyMemory = memoryUiState as? MemoryUiState.Ready
+                        val readyHistory = historyUiState as? ConversationHistoryUiState.Ready
+                        val effectiveMemoryEnabled = readyMemory?.memoryEnabled
+                            ?: activeProfile?.memoryEnabled
+                            ?: true
+                        val cachedMemories = readyMemory?.memories
+                        val syncedEntries = readyHistory?.conversationEntries ?: aiUiState.recentConversations
+
+                        val mergedHomeUiState = uiState.copy(
+                            orbState = aiUiState.orbState,
+                            isLiveSessionActive = aiUiState.isLiveSessionActive,
+                            isMicrophoneMuted = aiUiState.isMicrophoneMuted,
+                            textInput = aiUiState.textInput,
+                            recentConversations = syncedEntries.take(8),
+                            statusBannerMessage = aiUiState.statusBannerMessage
+                                ?: readyHistory?.statusMessage
+                                ?: uiState.statusBannerMessage
+                        )
+
                         VeltrixHomeScreen(
-                            uiState = uiState,
+                            uiState = mergedHomeUiState,
                             userSettings = userSettings,
                             authenticatedUser = authenticatedUser,
                             profileUiState = profileUiState,
                             memoryUiState = memoryUiState,
+                            historyUiState = historyUiState,
+                            isSpeaking = aiUiState.isSpeaking,
+                            streamingResponse = aiUiState.streamingResponse,
+                            liveTranscript = aiUiState.liveTranscript,
+                            activeMemoryContextCount = aiUiState.activeMemoryContextCount,
+                            memoryContextDegraded = aiUiState.memoryContextStatus == MemoryRetrievalStatus.DEGRADED_FAILURE,
+                            aiErrorMessage = aiUiState.aiErrorMessage,
+                            confirmedMemorySaveNotice = aiUiState.confirmedMemorySaveNotice,
                             onDismissMemoryNotice = memoryViewModel::dismissPersonalizationNotice,
                             onDismissMemoryStatus = memoryViewModel::clearStatusMessages,
-                            onSelectOrbState = veltrixViewModel::setOrbState,
-                            onToggleVoiceSession = veltrixViewModel::toggleVoicePreviewSession,
-                            onToggleMute = veltrixViewModel::toggleMute,
-                            onTextInputChanged = veltrixViewModel::onTextInputChanged,
+                            onDismissAiError = aiConversationViewModel::dismissAiError,
+                            onDismissConfirmedMemoryNotice = aiConversationViewModel::dismissConfirmedMemoryNotice,
+                            onSelectOrbState = aiConversationViewModel::setOrbStatePreview,
+                            onToggleVoiceSession = { hasMicPermission ->
+                                aiConversationViewModel.toggleVoiceSession(
+                                    hasMicPermission = hasMicPermission,
+                                    userProfile = activeProfile,
+                                    settings = userSettings,
+                                    deviceSnapshot = uiState.deviceSnapshot,
+                                    cachedMemories = cachedMemories,
+                                    memoryEnabled = effectiveMemoryEnabled,
+                                    externalRecentConversations = syncedEntries,
+                                    onConversationRecorded = conversationHistoryViewModel::recordCompletedConversation
+                                )
+                            },
+                            onToggleMute = aiConversationViewModel::toggleMute,
+                            onTextInputChanged = aiConversationViewModel::onTextInputChanged,
                             onSubmitPrompt = { promptOverride ->
-                                val rawText = (promptOverride ?: uiState.textInput).trim()
-                                veltrixViewModel.submitTextPrompt(promptOverride)
-                                if (rawText.isNotEmpty()) {
-                                    memoryViewModel.processUserMessageForMemory(rawText)
+                                aiConversationViewModel.submitPrompt(
+                                    promptOverride = promptOverride,
+                                    userProfile = activeProfile,
+                                    settings = userSettings,
+                                    deviceSnapshot = uiState.deviceSnapshot,
+                                    cachedMemories = cachedMemories,
+                                    memoryEnabled = effectiveMemoryEnabled,
+                                    isVoiceTurn = false,
+                                    externalRecentConversations = syncedEntries,
+                                    onConversationRecorded = conversationHistoryViewModel::recordCompletedConversation
+                                )
+                            },
+                            onDeleteConversation = { convId ->
+                                conversationHistoryViewModel.deleteConversation(convId)
+                                aiConversationViewModel.deleteConversation(convId)
+                            },
+                            onClearAllConversations = {
+                                conversationHistoryViewModel.clearAllConversations()
+                                aiConversationViewModel.clearAllConversations()
+                            },
+                            onDismissBanner = {
+                                aiConversationViewModel.dismissBanner()
+                                conversationHistoryViewModel.clearStatusMessages()
+                                veltrixViewModel.dismissBanner()
+                            },
+                            onNavigateToConversationHistory = {
+                                navController.navigate(VeltrixRoutes.ROUTE_CONVERSATION_HISTORY) {
+                                    launchSingleTop = true
                                 }
                             },
-                            onDeleteConversation = veltrixViewModel::deleteConversation,
-                            onClearAllConversations = veltrixViewModel::clearAllConversations,
-                            onDismissBanner = veltrixViewModel::dismissBanner,
                             onNavigateToScreenUnderstanding = {
                                 navigateTopLevel(VeltrixRoutes.ROUTE_SCREEN_UNDERSTANDING)
                             },
@@ -364,6 +463,27 @@ private fun VeltrixAuthenticatedWorkspace(
                             },
                             onNavigateToSettings = {
                                 navigateTopLevel(VeltrixRoutes.ROUTE_SETTINGS)
+                            }
+                        )
+                    }
+
+                    composable(VeltrixRoutes.ROUTE_CONVERSATION_HISTORY) {
+                        ConversationHistoryScreen(
+                            historyUiState = historyUiState,
+                            onUpdateRetentionPolicy = conversationHistoryViewModel::updateRetentionPolicy,
+                            onDeleteConversation = { convId ->
+                                conversationHistoryViewModel.deleteConversation(convId)
+                                aiConversationViewModel.deleteConversation(convId)
+                            },
+                            onClearAllConversations = {
+                                conversationHistoryViewModel.clearAllConversations()
+                                aiConversationViewModel.clearAllConversations()
+                            },
+                            onDismissStatusMessages = conversationHistoryViewModel::clearStatusMessages,
+                            onBack = {
+                                if (!navController.popBackStack()) {
+                                    navigateTopLevel(VeltrixRoutes.ROUTE_HOME)
+                                }
                             }
                         )
                     }
@@ -409,9 +529,17 @@ private fun VeltrixAuthenticatedWorkspace(
                             authUiState = authUiState,
                             profileUiState = profileUiState,
                             memoryUiState = memoryUiState,
+                            historyUiState = historyUiState,
                             onToggleMemoryEnabled = memoryViewModel::setMemoryEnabled,
                             onRetryMemoryInit = memoryViewModel::retryInitialization,
                             onDismissMemoryStatus = memoryViewModel::clearStatusMessages,
+                            onUpdateHistoryRetentionPolicy = conversationHistoryViewModel::updateRetentionPolicy,
+                            onOpenConversationHistory = {
+                                navController.navigate(VeltrixRoutes.ROUTE_CONVERSATION_HISTORY) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onDismissHistoryStatus = conversationHistoryViewModel::clearStatusMessages,
                             onRetryProfileSync = userProfileViewModel::ensureProfileSynced,
                             onUpdateDisplayName = userProfileViewModel::updateDisplayName,
                             onUpdateResponseStyle = userProfileViewModel::updateResponseStyle,
@@ -440,7 +568,11 @@ private fun VeltrixAuthenticatedWorkspace(
                                 userProfileViewModel.syncSchoolMode(restricted)
                             },
                             onUpdateMinimalDiagnostics = veltrixViewModel::updateMinimalDiagnostics,
-                            onClearConversationHistory = veltrixViewModel::clearAllConversations,
+                            onClearConversationHistory = {
+                                conversationHistoryViewModel.clearAllConversations()
+                                aiConversationViewModel.clearAllConversations()
+                                veltrixViewModel.clearAllConversations()
+                            },
                             onResetPreferences = veltrixViewModel::resetAllPreferences,
                             onReplayOnboarding = onReplayOnboarding,
                             onBack = {

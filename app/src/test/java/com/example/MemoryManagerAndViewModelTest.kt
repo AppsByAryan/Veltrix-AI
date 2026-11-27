@@ -416,5 +416,8 @@ class MemoryManagerAndViewModelTest {
             stream.value = emptyList()
             return Result.success(count)
         }
+
+        override suspend fun touchLastReferenced(userId: String, memoryIds: List<String>): Result<Unit> =
+            Result.success(Unit)
     }
 }

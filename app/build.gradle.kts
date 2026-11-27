@@ -118,7 +118,8 @@ dependencies {
   // implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
-  // implementation(libs.firebase.ai)
+  // Firebase AI Logic (Stage 4):
+  implementation(libs.firebase.ai)
   // Cloud Firestore (Stage 2):
   implementation(libs.firebase.firestore)
 

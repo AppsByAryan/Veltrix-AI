@@ -7,6 +7,7 @@ import com.example.core.firebase.extractFirestoreException
 import com.example.core.firebase.handleFirestoreError
 import com.example.domain.model.AssistantLanguage
 import com.example.domain.model.AuthenticatedUser
+import com.example.domain.model.HistoryRetentionPolicy
 import com.example.domain.model.ResponseStyle
 import com.example.domain.model.UserProfile
 import com.example.domain.model.UserProfileConstraints
@@ -53,6 +54,11 @@ interface UserRepository {
         memoryEnabled: Boolean? = null,
         memoryInitialized: Boolean? = null
     ): Result<Unit>
+
+    suspend fun updateHistoryRetentionPolicy(
+        userId: String,
+        policy: HistoryRetentionPolicy
+    ): Result<Unit> = Result.success(Unit)
 
     suspend fun deleteUserProfile(userId: String): Result<Unit>
 }
@@ -275,6 +281,28 @@ class FirestoreUserRepository(
         return try {
             requireSignedInOwner(userId)
             userDocRef(userId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun updateHistoryRetentionPolicy(
+        userId: String,
+        policy: HistoryRetentionPolicy
+    ): Result<Unit> {
+        val path = userDocPath(userId)
+        return try {
+            requireSignedInOwner(userId)
+            userDocRef(userId).update(
+                mapOf(
+                    "historyRetentionPolicy" to policy.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

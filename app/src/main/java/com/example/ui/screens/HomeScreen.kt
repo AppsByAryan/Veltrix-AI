@@ -106,8 +106,18 @@ fun VeltrixHomeScreen(
     authenticatedUser: AuthenticatedUser? = null,
     profileUiState: UserProfileUiState = UserProfileUiState.Loading,
     memoryUiState: MemoryUiState = MemoryUiState.Loading,
+    historyUiState: com.example.domain.model.ConversationHistoryUiState = com.example.domain.model.ConversationHistoryUiState.Loading,
+    isSpeaking: Boolean = false,
+    streamingResponse: String = "",
+    liveTranscript: String = "",
+    activeMemoryContextCount: Int = 0,
+    memoryContextDegraded: Boolean = false,
+    aiErrorMessage: String? = null,
+    confirmedMemorySaveNotice: String? = null,
     onDismissMemoryNotice: () -> Unit = {},
     onDismissMemoryStatus: () -> Unit = {},
+    onDismissAiError: () -> Unit = {},
+    onDismissConfirmedMemoryNotice: () -> Unit = {},
     onSelectOrbState: (OrbState) -> Unit,
     onToggleVoiceSession: (Boolean) -> Unit,
     onToggleMute: () -> Unit,
@@ -116,6 +126,7 @@ fun VeltrixHomeScreen(
     onDeleteConversation: (String) -> Unit,
     onClearAllConversations: () -> Unit,
     onDismissBanner: () -> Unit,
+    onNavigateToConversationHistory: () -> Unit = {},
     onNavigateToScreenUnderstanding: () -> Unit,
     onNavigateToDeviceInfo: () -> Unit,
     onNavigateToArchitecture: () -> Unit,
@@ -180,7 +191,7 @@ fun VeltrixHomeScreen(
                         )
                     ) {
                         Text(
-                            text = if (authenticatedUser != null) "STAGE 3" else "PHASE 1",
+                            text = if (authenticatedUser != null) "STAGE 5" else "PHASE 1",
                             style = MaterialTheme.typography.labelSmall,
                             color = ElectricCyan,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -272,6 +283,31 @@ fun VeltrixHomeScreen(
                                 "AI Memory Paused"
                             },
                             accentColor = if (memoryUiState.memoryEnabled) VeltrixViolet else StatusWarningAmber
+                        )
+                    }
+                    if (historyUiState is com.example.domain.model.ConversationHistoryUiState.Ready) {
+                        StatusBadgePill(
+                            label = if (historyUiState.retentionPolicy.cloudSyncEnabled) {
+                                "History Synced • ${historyUiState.retentionPolicy.label}"
+                            } else {
+                                "History: Session Only"
+                            },
+                            accentColor = if (historyUiState.retentionPolicy.cloudSyncEnabled) {
+                                StatusReadyEmerald
+                            } else {
+                                StatusWarningAmber
+                            }
+                        )
+                    }
+                    if (memoryContextDegraded) {
+                        StatusBadgePill(
+                            label = androidx.compose.ui.res.stringResource(R.string.stage4_memory_degraded_badge),
+                            accentColor = StatusWarningAmber
+                        )
+                    } else if (activeMemoryContextCount > 0) {
+                        StatusBadgePill(
+                            label = "Context • $activeMemoryContextCount mem",
+                            accentColor = ElectricCyan
                         )
                     }
                     if (userSettings.educationModeEnabled) {
@@ -405,6 +441,97 @@ fun VeltrixHomeScreen(
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Dismiss memory update notice",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Stage 4: Firestore-confirmed automatic memory save banner (shown ONLY after Firestore confirms)
+        if (confirmedMemorySaveNotice != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = StatusReadyEmerald.copy(alpha = 0.14f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, StatusReadyEmerald.copy(alpha = 0.48f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                        .testTag("confirmed_memory_save_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = StatusReadyEmerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = confirmedMemorySaveNotice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = onDismissConfirmedMemoryNotice,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Dismiss confirmed memory notice",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Stage 4: Transparent Gemini / Voice error banner (never hides real AI errors)
+        if (aiErrorMessage != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = StatusErrorCoral.copy(alpha = 0.14f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, StatusErrorCoral.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                        .testTag("gemini_error_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = androidx.compose.ui.res.stringResource(R.string.stage4_gemini_error_title),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = StatusErrorCoral
+                            )
+                            Text(
+                                text = aiErrorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismissAiError,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Dismiss Gemini error",
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -591,8 +718,14 @@ fun VeltrixHomeScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (uiState.isLiveSessionActive)
-                                    "End Voice Preview" else "Start Conversation",
+                                text = when {
+                                    uiState.isLiveSessionActive && isSpeaking && userSettings.voiceInterruptionEnabled ->
+                                        androidx.compose.ui.res.stringResource(R.string.action_interrupt_voice)
+                                    uiState.isLiveSessionActive ->
+                                        androidx.compose.ui.res.stringResource(R.string.action_end_voice_session)
+                                    else ->
+                                        androidx.compose.ui.res.stringResource(R.string.action_start_voice_conversation)
+                                },
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }
@@ -611,6 +744,59 @@ fun VeltrixHomeScreen(
                                     "Unmute Microphone" else "Mute Microphone",
                                 tint = if (uiState.isMicrophoneMuted)
                                     StatusWarningAmber else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Stage 4: Live Voice Transcript & Streaming Gemini Response Card
+        if (liveTranscript.isNotBlank() || streamingResponse.isNotBlank()) {
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                        .border(
+                            width = 1.dp,
+                            color = ElectricCyan.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(20.dp)
+                        )
+                        .testTag("live_gemini_stream_card"),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (liveTranscript.isNotBlank()) {
+                            Text(
+                                text = androidx.compose.ui.res.stringResource(R.string.stage4_live_transcript_header),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusReadyEmerald
+                            )
+                            Text(
+                                text = liveTranscript,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (streamingResponse.isNotBlank()) {
+                            Text(
+                                text = androidx.compose.ui.res.stringResource(R.string.stage4_live_reply_header),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ElectricCyan
+                            )
+                            Text(
+                                text = streamingResponse,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -810,16 +996,33 @@ fun VeltrixHomeScreen(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (uiState.recentConversations.isNotEmpty()) {
-                    TextButton(
-                        onClick = onClearAllConversations,
-                        modifier = Modifier.testTag("clear_all_conversations_button")
-                    ) {
-                        Text(
-                            text = "Clear History",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StatusErrorCoral
-                        )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (authenticatedUser != null) {
+                        TextButton(
+                            onClick = onNavigateToConversationHistory,
+                            modifier = Modifier.testTag("home_view_all_history_button")
+                        ) {
+                            Text(
+                                text = androidx.compose.ui.res.stringResource(R.string.history_view_all_button),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ElectricCyan
+                            )
+                        }
+                    }
+                    if (uiState.recentConversations.isNotEmpty()) {
+                        TextButton(
+                            onClick = onClearAllConversations,
+                            modifier = Modifier.testTag("clear_all_conversations_button")
+                        ) {
+                            Text(
+                                text = "Clear History",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusErrorCoral
+                            )
+                        }
                     }
                 }
             }

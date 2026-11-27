@@ -68,4 +68,32 @@
     <string name="memory_toggle_subtitle">Automatically initialised on Google Sign-In. Turning Memory off stops new saves and retrieval without deleting your saved memories.</string>
     <string name="memory_syncing_label">Initialising personal memory profile…</string>
     <string name="memory_stage6_hint">Full inspect, edit, individual delete, and clear-all memory controls will be expanded in Stage 6.</string>
+
+    <!-- Stage 4: Persistent Memory & Gemini / Voice Integration -->
+    <string name="action_start_voice_conversation">Start Voice Conversation</string>
+    <string name="action_interrupt_voice">Interrupt &amp; Listen</string>
+    <string name="action_end_voice_session">End Voice Session</string>
+    <string name="stage4_live_reply_header">VELTRIX • LIVE GEMINI STREAM</string>
+    <string name="stage4_live_transcript_header">LIVE VOICE TRANSCRIPT</string>
+    <string name="stage4_memory_degraded_badge">Memory offline • Chat &amp; voice active</string>
+    <string name="stage4_gemini_error_title">Gemini Response Unavailable</string>
+
+    <!-- Stage 5: Conversation History & Cross-Device Synchronisation -->
+    <string name="history_screen_title">Conversation History</string>
+    <string name="history_screen_subtitle">Cross-device synced sessions — separate from persistent AI memory</string>
+    <string name="history_separation_notice">Conversation history is stored separately from persistent AI memory. Deleting individual chats or clearing history here never removes your saved AI memories.</string>
+    <string name="history_loading_label">Synchronising conversation history…</string>
+    <string name="history_error_title">History Sync Interrupted</string>
+    <string name="history_retention_header">HISTORY RETENTION &amp; CLOUD SYNC</string>
+    <string name="history_clear_all_action">Clear All Conversation History</string>
+    <string name="history_clear_confirm_title">Clear All Conversation History?</string>
+    <string name="history_clear_confirm_body">This permanently removes your synced conversation logs across signed-in devices. Your persistent AI memories will stay untouched.</string>
+    <string name="history_clear_confirm_action">Clear History</string>
+    <string name="history_search_placeholder">Search previous conversations…</string>
+    <string name="history_empty_title">No Conversation History Yet</string>
+    <string name="history_empty_subtitle">Start a voice or text conversation on the Assistant tab. Depending on your retention policy, conversations sync automatically across your signed-in devices.</string>
+    <string name="history_no_matches_title">No Matching Conversations</string>
+    <string name="history_no_matches_subtitle">Try clearing your search query or switching the Voice / Text filter.</string>
+    <string name="history_settings_section_title">CONVERSATION HISTORY &amp; RETENTION</string>
+    <string name="history_view_all_button">View All History</string>
 </resources>

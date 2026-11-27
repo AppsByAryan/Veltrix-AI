@@ -10,6 +10,16 @@
     <!-- Runtime permission for real-time microphone voice input (requested only on user action) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Package visibility for native SpeechRecognizer and TextToSpeech on Android 11+ -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"

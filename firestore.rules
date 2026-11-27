@@ -76,6 +76,33 @@ service cloud.firestore {
       ];
     }
 
+    function isValidHistoryRetentionPolicy(policy) {
+      return policy is string && policy in [
+        'KEEP_FOREVER',
+        'DAYS_30',
+        'DAYS_7',
+        'SESSION_ONLY'
+      ];
+    }
+
+    function isValidOptionalHistoryRetention(data) {
+      return !('historyRetentionPolicy' in data)
+        || data.historyRetentionPolicy == null
+        || isValidHistoryRetentionPolicy(data.historyRetentionPolicy);
+    }
+
+    function isValidSafetyClassification(level) {
+      return level is string && level in [
+        'LOW_RISK',
+        'REQUIRES_CONFIRMATION',
+        'NEVER_AUTONOMOUS'
+      ];
+    }
+
+    function isValidConversationChannel(channel) {
+      return channel is string && channel in ['TEXT', 'VOICE'];
+    }
+
     // =========================================================================
     // Entity Schema Validation — UserProfile (/users/{userId})
     // =========================================================================
@@ -106,6 +133,7 @@ service cloud.firestore {
           'memoryInitialized',
           'educationModeEnabled',
           'schoolModeRestricted',
+          'historyRetentionPolicy',
           'createdAt',
           'updatedAt',
           'lastSignInAt'
@@ -126,6 +154,7 @@ service cloud.firestore {
         && data.memoryInitialized is bool
         && data.educationModeEnabled is bool
         && data.schoolModeRestricted is bool
+        && isValidOptionalHistoryRetention(data)
         && isValidTimestamp(data.createdAt)
         && isValidTimestamp(data.updatedAt)
         && isValidTimestamp(data.lastSignInAt);
@@ -180,6 +209,56 @@ service cloud.firestore {
     }
 
     // =========================================================================
+    // Entity Schema Validation — ConversationRecord (/users/{userId}/conversations/{conversationId})
+    // =========================================================================
+    function isValidConversationRecord(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'title',
+          'userPrompt',
+          'assistantResponse',
+          'language',
+          'safetyClassification',
+          'modeTag',
+          'sourceChannel',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'title',
+          'userPrompt',
+          'assistantResponse',
+          'language',
+          'safetyClassification',
+          'modeTag',
+          'sourceChannel',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.userPrompt is string
+        && data.userPrompt.size() >= 1
+        && data.userPrompt.size() <= 4000
+        && data.assistantResponse is string
+        && data.assistantResponse.size() >= 1
+        && data.assistantResponse.size() <= 8000
+        && isValidLanguage(data.language)
+        && isValidSafetyClassification(data.safetyClassification)
+        && data.modeTag is string
+        && data.modeTag.size() >= 1
+        && data.modeTag.size() <= 80
+        && isValidConversationChannel(data.sourceChannel)
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    // =========================================================================
     // /users/{userId} — Strictly UID-Isolated Personal Profiles
     // =========================================================================
     match /users/{userId} {
@@ -214,6 +293,7 @@ service cloud.firestore {
           'memoryInitialized',
           'educationModeEnabled',
           'schoolModeRestricted',
+          'historyRetentionPolicy',
           'updatedAt',
           'lastSignInAt'
         ]);
@@ -255,6 +335,36 @@ service cloud.firestore {
           ]);
 
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(memoryId) && isOwner(userId);
+      }
+
+      // =======================================================================
+      // /users/{userId}/conversations/{conversationId} — Synced Conversation History
+      // =======================================================================
+      match /conversations/{conversationId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(conversationId) && isOwner(userId);
+
+        // User-scoped subcollection list without inspecting existing() so empty collections succeed.
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId);
+
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(conversationId)
+          && isOwner(userId)
+          && isValidConversationRecord(incoming(), userId);
+
+        allow update: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(conversationId)
+          && isOwner(userId)
+          && isValidConversationRecord(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'updatedAt'
+          ]);
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(conversationId) && isOwner(userId);
       }
     }
   }

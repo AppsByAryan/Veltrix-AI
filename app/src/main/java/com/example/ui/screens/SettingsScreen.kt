@@ -64,6 +64,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.model.AssistantLanguage
 import com.example.domain.model.AuthenticatedUser
+import com.example.domain.model.ConversationHistoryUiState
+import com.example.domain.model.HistoryRetentionPolicy
 import com.example.domain.model.MemoryUiState
 import com.example.domain.model.ResponseStyle
 import com.example.domain.model.ThemePreference
@@ -88,9 +90,13 @@ fun VeltrixSettingsScreen(
     authUiState: AuthUiState = AuthUiState(),
     profileUiState: UserProfileUiState = UserProfileUiState.Loading,
     memoryUiState: MemoryUiState = MemoryUiState.Loading,
+    historyUiState: ConversationHistoryUiState = ConversationHistoryUiState.Loading,
     onToggleMemoryEnabled: (Boolean) -> Unit = {},
     onRetryMemoryInit: () -> Unit = {},
     onDismissMemoryStatus: () -> Unit = {},
+    onUpdateHistoryRetentionPolicy: (HistoryRetentionPolicy) -> Unit = {},
+    onOpenConversationHistory: () -> Unit = {},
+    onDismissHistoryStatus: () -> Unit = {},
     onRetryProfileSync: () -> Unit = {},
     onUpdateDisplayName: (String) -> Unit = {},
     onUpdateResponseStyle: (ResponseStyle) -> Unit = {},
@@ -765,6 +771,184 @@ fun VeltrixSettingsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 0c. Stage 5 — Conversation History & Retention Card (Separate from AI Memory)
+        if (authenticatedUser != null) {
+            item {
+                SettingsSectionCard(title = stringResource(R.string.history_settings_section_title)) {
+                    Text(
+                        text = stringResource(R.string.history_separation_notice),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    when (historyUiState) {
+                        ConversationHistoryUiState.Loading -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.testTag("settings_history_loading")
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = ElectricCyan
+                                )
+                                Text(
+                                    text = stringResource(R.string.history_loading_label),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        is ConversationHistoryUiState.Error -> {
+                            Text(
+                                text = historyUiState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusErrorCoral,
+                                modifier = Modifier.testTag("settings_history_error")
+                            )
+                        }
+
+                        is ConversationHistoryUiState.Ready -> {
+                            val syncAccent = if (historyUiState.retentionPolicy.cloudSyncEnabled) {
+                                StatusReadyEmerald
+                            } else {
+                                VeltrixViolet
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = syncAccent.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, syncAccent.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_history_status_badge")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (historyUiState.retentionPolicy.cloudSyncEnabled) {
+                                            Icons.Default.CloudDone
+                                        } else {
+                                            Icons.Default.CloudOff
+                                        },
+                                        contentDescription = null,
+                                        tint = syncAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = if (historyUiState.retentionPolicy.cloudSyncEnabled) {
+                                            "Cross-Device Sync Active • ${historyUiState.conversations.size} conversations"
+                                        } else {
+                                            "Session-Only Mode • ${historyUiState.conversations.size} in list"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = syncAccent
+                                    )
+                                }
+                            }
+
+                            val historyNotice = historyUiState.errorMessage ?: historyUiState.statusMessage
+                            if (historyNotice != null) {
+                                val accent = if (historyUiState.errorMessage != null) StatusErrorCoral else ElectricCyan
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = accent.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("settings_history_feedback_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = historyNotice,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = onDismissHistoryStatus,
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Dismiss history notice",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = "History Retention Policy",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                HistoryRetentionPolicy.entries.forEach { policy ->
+                                    FilterChip(
+                                        selected = historyUiState.retentionPolicy == policy,
+                                        onClick = { onUpdateHistoryRetentionPolicy(policy) },
+                                        label = { Text(policy.label) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = ElectricCyan.copy(alpha = 0.2f),
+                                            selectedLabelColor = ElectricCyan
+                                        ),
+                                        modifier = Modifier.testTag("settings_retention_chip_${policy.name.lowercase()}")
+                                    )
+                                }
+                            }
+                            Text(
+                                text = historyUiState.retentionPolicy.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onOpenConversationHistory,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ElectricCyan,
+                                contentColor = MidnightNavy
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_open_history_button")
+                        ) {
+                            Text(stringResource(R.string.history_view_all_button))
+                        }
+                        OutlinedButton(
+                            onClick = onClearConversationHistory,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, StatusErrorCoral.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_card_clear_history_button")
+                        ) {
+                            Text("Clear History", color = StatusErrorCoral)
                         }
                     }
                 }

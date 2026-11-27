@@ -10,6 +10,7 @@ import com.example.data.user.FirestoreUserRepository
 import com.example.data.user.UserRepository
 import com.example.domain.model.AssistantLanguage
 import com.example.domain.model.AuthenticatedUser
+import com.example.domain.model.HistoryRetentionPolicy
 import com.example.domain.model.ResponseStyle
 import com.example.domain.model.UserProfile
 import com.example.domain.model.UserProfileConstraints
@@ -265,6 +266,21 @@ class UserProfileViewModel(
                 mutationStatus.update {
                     it.copy(
                         errorMessage = friendlyFirestoreErrorMessage(error, "Could not sync School Mode.")
+                    )
+                }
+            }
+        }
+    }
+
+    fun syncHistoryRetentionPolicy(policy: HistoryRetentionPolicy) {
+        viewModelScope.launch {
+            userRepository.updateHistoryRetentionPolicy(
+                userId = authenticatedUser.uid,
+                policy = policy
+            ).onFailure { error ->
+                mutationStatus.update {
+                    it.copy(
+                        errorMessage = friendlyFirestoreErrorMessage(error, "Could not sync history retention setting.")
                     )
                 }
             }

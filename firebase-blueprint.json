@@ -54,6 +54,11 @@
           "type": "boolean",
           "description": "Applies classroom privacy and safety guardrails."
         },
+        "historyRetentionPolicy": {
+          "type": "string",
+          "enum": ["KEEP_FOREVER", "DAYS_30", "DAYS_7", "SESSION_ONLY"],
+          "description": "Optional cross-device conversation history retention preference (defaults to DAYS_30)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -156,6 +161,70 @@
         "updatedAt",
         "lastReferencedAt"
       ]
+    },
+    "ConversationRecord": {
+      "title": "ConversationRecord",
+      "description": "User-owned conversation turn stored under /users/{userId}/conversations/{conversationId}, strictly separate from persistent AI memory and synchronised across signed-in devices.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Immutable owner Firebase UID matching the parent /users/{userId} path."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short summary title for the conversation (1 to 160 characters)."
+        },
+        "userPrompt": {
+          "type": "string",
+          "description": "User prompt text (1 to 4000 characters)."
+        },
+        "assistantResponse": {
+          "type": "string",
+          "description": "Assistant reply text (1 to 8000 characters)."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["ENGLISH", "HINDI", "HINGLISH"],
+          "description": "Language used for this conversation turn."
+        },
+        "safetyClassification": {
+          "type": "string",
+          "enum": ["LOW_RISK", "REQUIRES_CONFIRMATION", "NEVER_AUTONOMOUS"],
+          "description": "3-tier Action Safety classification."
+        },
+        "modeTag": {
+          "type": "string",
+          "description": "Concise context/mode tag (1 to 80 characters)."
+        },
+        "sourceChannel": {
+          "type": "string",
+          "enum": ["TEXT", "VOICE"],
+          "description": "Whether the turn originated from text input or live voice."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the conversation was recorded."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update."
+        }
+      },
+      "required": [
+        "uid",
+        "title",
+        "userPrompt",
+        "assistantResponse",
+        "language",
+        "safetyClassification",
+        "modeTag",
+        "sourceChannel",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -166,6 +235,10 @@
     "/users/{userId}/memories/{memoryId}": {
       "schema": "#/entities/MemoryItem",
       "description": "Private UID-isolated persistent AI memories synchronised across authenticated devices. Strictly isolated to request.auth.uid == userId."
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": "#/entities/ConversationRecord",
+      "description": "Private UID-isolated conversation history synchronised across authenticated devices, strictly separated from persistent AI memory."
     }
   }
 }

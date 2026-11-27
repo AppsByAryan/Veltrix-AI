@@ -153,19 +153,28 @@ class DeviceCompatibilityInspector(private val context: Context) {
             phaseNumber = 4,
             phaseTitle = "Stage 4 — Gemini & Live Memory Context",
             moduleName = "Firebase AI Logic + Memory Context Injection",
-            packageBoundary = "com.example.core.ai",
-            statusLabel = "STAGED FOR STAGE 4",
-            isActiveInPhase1 = false,
-            technicalSummary = "Concise memory retrieval before conversations, personalised Gemini responses, verified memory writes, and resilient voice fallback."
+            packageBoundary = "com.example.core.ai / com.example.core.voice / com.example.ui.assistant",
+            statusLabel = "ACTIVE • VERIFIED",
+            isActiveInPhase1 = true,
+            technicalSummary = "Concise memory retrieval before conversations, streaming Gemini 3.8 Flash responses, live voice with barge-in interruption, Firestore-confirmed memory writes, and resilient fallback."
         ),
         ArchitectureModuleStatus(
             phaseNumber = 5,
-            phaseTitle = "Stage 5 & 6 — History Sync & Memory Privacy Controls",
-            moduleName = "ConversationRepository & Memory Management UI",
-            packageBoundary = "com.example.data.conversations / com.example.ui.screens",
-            statusLabel = "STAGED FOR STAGE 5",
+            phaseTitle = "Stage 5 — Conversation History & Cross-Device Sync",
+            moduleName = "ConversationRepository & History Retention Engine",
+            packageBoundary = "com.example.data.conversations / com.example.ui.conversations",
+            statusLabel = "ACTIVE • VERIFIED",
+            isActiveInPhase1 = true,
+            technicalSummary = "UID-isolated Cloud Firestore conversation history at /users/{uid}/conversations, strictly separated from AI memory, with cross-device sync, search, individual deletion, and retention policies."
+        ),
+        ArchitectureModuleStatus(
+            phaseNumber = 6,
+            phaseTitle = "Stage 6 — Full Memory Management UI & Controls",
+            moduleName = "Inspect, Edit, Pin, Delete & Clear-All Memory Studio",
+            packageBoundary = "com.example.ui.screens / com.example.ui.memory",
+            statusLabel = "STAGED FOR STAGE 6",
             isActiveInPhase1 = false,
-            technicalSummary = "Separate conversation history sync, Memory On/Off toggle without data loss, inspect/edit/delete controls, and school-mode safeguards."
+            technicalSummary = "Dedicated Memory Management screen with full inspection, inline editing, pinning, individual delete, clear-all confirmation, and transparent explanation of how memory works."
         )
     )
 }
