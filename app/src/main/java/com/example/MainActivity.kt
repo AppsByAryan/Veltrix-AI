@@ -1,0 +1,61 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.core.firebase.configureAppCheck
+import com.example.data.preferences.VeltrixPreferencesRepository
+import com.example.domain.model.ThemePreference
+import com.example.domain.model.VeltrixUserSettings
+import com.example.ui.auth.AuthViewModel
+import com.example.ui.navigation.VeltrixAppRoot
+import com.example.ui.theme.VeltrixTheme
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // STEP 1: Configure Firebase App Check with launch intent before UI, ViewModels,
+        // or any Firebase SDK operations.
+        configureAppCheck(this, intent)
+
+        enableEdgeToEdge()
+        setContent {
+            val preferencesRepository = remember { VeltrixPreferencesRepository(applicationContext) }
+            val settings by preferencesRepository.settingsFlow.collectAsStateWithLifecycle(
+                initialValue = VeltrixUserSettings()
+            )
+            val scope = rememberCoroutineScope()
+
+            val authViewModel: AuthViewModel = viewModel(
+                factory = AuthViewModel.provideFactory(applicationContext)
+            )
+
+            val useDarkTheme = when (settings.themePreference) {
+                ThemePreference.DARK -> true
+                ThemePreference.LIGHT -> false
+                ThemePreference.SYSTEM -> isSystemInDarkTheme()
+            }
+
+            VeltrixTheme(darkTheme = useDarkTheme) {
+                VeltrixAppRoot(
+                    authViewModel = authViewModel,
+                    userSettings = settings,
+                    onCompleteOnboarding = {
+                        scope.launch {
+                            preferencesRepository.setOnboardingCompleted(true)
+                        }
+                    }
+                )
+            }
+        }
+    }
+}

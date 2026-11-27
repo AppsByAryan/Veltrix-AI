@@ -1,0 +1,60 @@
+<resources>
+    <string name="app_name">VELTRIX</string>
+    <string name="brand_tagline">Intelligence. In Motion.</string>
+    <string name="brand_category">Universal Personal AI Assistant</string>
+    <string name="provisional_notice">VELTRIX is the provisional product name pending trademark, domain, and app-store availability checks.</string>
+
+    <!-- Greetings -->
+    <string name="greeting_morning">Good Morning</string>
+    <string name="greeting_afternoon">Good Afternoon</string>
+    <string name="greeting_evening">Good Evening</string>
+    <string name="greeting_night">Good Evening</string>
+
+    <!-- Orb States -->
+    <string name="orb_state_idle">Idle • Ready</string>
+    <string name="orb_state_listening">Listening • Audio Stream Active</string>
+    <string name="orb_state_thinking">Thinking • Neural Reasoning</string>
+    <string name="orb_state_speaking">Speaking • Natural Voice Output</string>
+    <string name="orb_state_error">Attention • Diagnostic Alert</string>
+
+    <!-- Actions & Shortcuts -->
+    <string name="action_start_conversation">Start Conversation</string>
+    <string name="action_stop_conversation">End Session</string>
+    <string name="hint_text_input">Ask VELTRIX or test an action command…</string>
+    <string name="shortcut_screen_understanding">Screen Understanding</string>
+    <string name="shortcut_device_info">Device Intelligence</string>
+    <string name="shortcut_architecture">Phase 1 Architecture</string>
+    <string name="shortcut_settings">Settings &amp; Privacy</string>
+
+    <!-- Sections -->
+    <string name="section_recent_conversations">Recent Conversations</string>
+    <string name="section_quick_capabilities">Core Intelligence Modules</string>
+    <string name="section_orb_simulator">Interactive Orb State Inspector</string>
+    <string name="empty_conversations_title">No Recent Sessions</string>
+    <string name="empty_conversations_subtitle">Start a voice preview or type a prompt below to test the VELTRIX Phase 1 Foundation engine.</string>
+
+    <!-- Stage 1: Google Sign-In & Account Management -->
+    <string name="auth_title">Sign in to VELTRIX</string>
+    <string name="auth_subtitle">Connect your Google account for secure Firebase identity, cross-device sync, and personalised AI memory.</string>
+    <string name="auth_sign_in_google">Sign in with Google</string>
+    <string name="auth_signing_in">Signing in…</string>
+    <string name="auth_switch_account">Switch Account</string>
+    <string name="auth_sign_out">Sign Out</string>
+    <string name="auth_delete_account">Delete Account</string>
+    <string name="auth_memory_notice">When you sign in, VELTRIX uses your Firebase UID to isolate your personal profile and will save useful context to personalise future conversations — always under your control.</string>
+    <string name="auth_security_notice">Protected by Android Credential Manager, Firebase Authentication, and App Check. VELTRIX never accesses your Google password or stores OAuth tokens.</string>
+    <string name="auth_delete_confirm_title">Delete VELTRIX Account?</string>
+    <string name="auth_delete_confirm_body">This permanently removes your Cloud Firestore profile document and Firebase Authentication account for VELTRIX, and clears your active session on this device. You may be asked to verify your Google account before deletion completes.</string>
+    <string name="auth_delete_confirm_action">Delete Permanently</string>
+    <string name="auth_cancel">Cancel</string>
+
+    <!-- Stage 2: Cloud Firestore User Profiles & Security -->
+    <string name="profile_cloud_synced">Cloud Profile Synced</string>
+    <string name="profile_cloud_syncing">Syncing Cloud Profile…</string>
+    <string name="profile_cloud_error_title">Cloud Profile Sync Interrupted</string>
+    <string name="profile_retry_sync">Retry Sync</string>
+    <string name="profile_display_name_label">Preferred Display Name</string>
+    <string name="profile_save_name">Save Name</string>
+    <string name="profile_response_style_title">Cloud Response Style</string>
+    <string name="profile_security_footer">Secured by UID-isolated Cloud Firestore rules (request.auth.uid == userId). Other accounts cannot read, list, or modify your profile.</string>
+</resources>

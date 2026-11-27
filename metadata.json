@@ -1,0 +1,6 @@
+{
+  "name": "VELTRIX",
+  "description": "VELTRIX — Intelligence. In Motion. Universal Personal AI Assistant for Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

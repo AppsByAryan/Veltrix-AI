@@ -1,0 +1,157 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Default-Deny Catch-All (Zero Trust)
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Helper Functions
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null
+        && request.auth.uid != null
+        && request.auth.uid.size() > 0;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_.:-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidLanguage(lang) {
+      return lang is string && lang in ['ENGLISH', 'HINDI', 'HINGLISH'];
+    }
+
+    function isValidResponseStyle(style) {
+      return style is string && style in ['BALANCED', 'CONCISE', 'DETAILED', 'EDUCATIONAL'];
+    }
+
+    // =========================================================================
+    // Entity Schema Validation — UserProfile (/users/{userId})
+    // =========================================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'preferredLanguage',
+          'responseStyle',
+          'accountRole',
+          'memoryEnabled',
+          'memoryInitialized',
+          'educationModeEnabled',
+          'schoolModeRestricted',
+          'createdAt',
+          'updatedAt',
+          'lastSignInAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'photoUrl',
+          'preferredLanguage',
+          'responseStyle',
+          'accountRole',
+          'memoryEnabled',
+          'memoryInitialized',
+          'educationModeEnabled',
+          'schoolModeRestricted',
+          'createdAt',
+          'updatedAt',
+          'lastSignInAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && isValidOptionalString(data, 'email', 254)
+        && isValidOptionalString(data, 'photoUrl', 1024)
+        && isValidLanguage(data.preferredLanguage)
+        && isValidResponseStyle(data.responseStyle)
+        && data.accountRole is string
+        && data.accountRole == 'STANDARD'
+        && data.memoryEnabled is bool
+        && data.memoryInitialized is bool
+        && data.educationModeEnabled is bool
+        && data.schoolModeRestricted is bool
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt)
+        && isValidTimestamp(data.lastSignInAt);
+    }
+
+    // =========================================================================
+    // /users/{userId} — Strictly UID-Isolated Personal Profiles
+    // =========================================================================
+    match /users/{userId} {
+      // Single-document read restricted strictly to the authenticated owner.
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+
+      // Explicitly block listing all users to prevent enumeration / PII leaks.
+      allow list: if false;
+
+      // Owner can create their own profile once with non-privileged STANDARD role.
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().accountRole == 'STANDARD';
+
+      // Owner can update mutable profile preferences; uid, createdAt, accountRole are immutable.
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().accountRole == existing().accountRole
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'email',
+          'photoUrl',
+          'preferredLanguage',
+          'responseStyle',
+          'memoryEnabled',
+          'memoryInitialized',
+          'educationModeEnabled',
+          'schoolModeRestricted',
+          'updatedAt',
+          'lastSignInAt'
+        ]);
+
+      // Owner can delete their own profile (used during permanent account deletion).
+      allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
+    }
+  }
+}

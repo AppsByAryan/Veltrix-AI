@@ -1,0 +1,95 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "UID-isolated Cloud Firestore profile for an authenticated VELTRIX user. Stores non-sensitive identity metadata, assistant preferences, and memory readiness flags. Never stores passwords or OAuth tokens.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Immutable Firebase Authentication UID matching the document ID and owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User-facing display name (1 to 120 characters)."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Optional Google account email address (max 254 characters)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional profile photo URL (max 1024 characters)."
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["ENGLISH", "HINDI", "HINGLISH"],
+          "description": "Primary assistant conversation language."
+        },
+        "responseStyle": {
+          "type": "string",
+          "enum": ["BALANCED", "CONCISE", "DETAILED", "EDUCATIONAL"],
+          "description": "Preferred assistant communication style."
+        },
+        "accountRole": {
+          "type": "string",
+          "enum": ["STANDARD"],
+          "description": "Immutable non-privileged client account role preventing self-escalation."
+        },
+        "memoryEnabled": {
+          "type": "boolean",
+          "description": "Controls whether persistent AI memory is active (Stage 3+)."
+        },
+        "memoryInitialized": {
+          "type": "boolean",
+          "description": "Tracks whether the automatic AI memory profile has been initialized (Stage 3+)."
+        },
+        "educationModeEnabled": {
+          "type": "boolean",
+          "description": "Enables step-by-step guided learning responses."
+        },
+        "schoolModeRestricted": {
+          "type": "boolean",
+          "description": "Applies classroom privacy and safety guardrails."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp recorded when the profile is first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        },
+        "lastSignInAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the user's most recent authenticated session."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "preferredLanguage",
+        "responseStyle",
+        "accountRole",
+        "memoryEnabled",
+        "memoryInitialized",
+        "educationModeEnabled",
+        "schoolModeRestricted",
+        "createdAt",
+        "updatedAt",
+        "lastSignInAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "#/entities/UserProfile",
+      "description": "Private UID-isolated user profile document strictly accessible only to the authenticated owner (request.auth.uid == userId). Collection-level listing is prohibited."
+    }
+  }
+}

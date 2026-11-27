@@ -1,0 +1,299 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "alice_uid_001";
+const BOB_UID = "bob_uid_002";
+
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function validCreatePayload(uid, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    uid,
+    displayName: "Aarav Sharma",
+    email: "aarav@veltrix.test",
+    photoUrl: "https://example.com/aarav.jpg",
+    preferredLanguage: "ENGLISH",
+    responseStyle: "BALANCED",
+    accountRole: "STANDARD",
+    memoryEnabled: true,
+    memoryInitialized: false,
+    educationModeEnabled: false,
+    schoolModeRestricted: false,
+    createdAt: now,
+    updatedAt: now,
+    lastSignInAt: now,
+    ...overrides,
+  };
+}
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+// =============================================================================
+// 1. Default-Deny & Unauthenticated Isolation
+// =============================================================================
+
+test("Unauthenticated client cannot get, list, create, update, or delete /users profiles", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("users")
+      .doc(ALICE_UID)
+      .set(validCreatePayload(ALICE_UID));
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("users").get());
+  await assertFails(
+    unauthDb
+      .collection("users")
+      .doc(BOB_UID)
+      .set(validCreatePayload(BOB_UID))
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).update({
+      displayName: "Tampered",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).delete());
+});
+
+test("Default-deny blocks arbitrary unmapped collections even for authenticated users", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertFails(aliceDb.collection("admin").doc("config").get());
+  await assertFails(
+    aliceDb.collection("admin").doc("config").set({ enabled: true })
+  );
+});
+
+// =============================================================================
+// 2. Kotlin-Mirrored Owner Create, Read, Partial Update & Delete
+// =============================================================================
+
+test("Authenticated owner: valid Kotlin create (with and without optional fields), get, partial update, and delete succeed", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceRef = aliceDb.collection("users").doc(ALICE_UID);
+
+  // Create mirroring FirestoreUserRepository.ensureUserProfile (optional email/photo omitted)
+  const minimalCreate = validCreatePayload(ALICE_UID);
+  delete minimalCreate.email;
+  delete minimalCreate.photoUrl;
+  await assertSucceeds(aliceRef.set(minimalCreate));
+
+  // Single-document owner get succeeds
+  await assertSucceeds(aliceRef.get());
+
+  // Partial update mirroring updateDisplayName + updateAssistantPreferences + lastSignInAt refresh
+  await assertSucceeds(
+    aliceRef.update({
+      displayName: "Aarav S.",
+      email: "aarav.sharma@veltrix.test",
+      photoUrl: "https://example.com/avatar-v2.png",
+      preferredLanguage: "HINGLISH",
+      responseStyle: "EDUCATIONAL",
+      educationModeEnabled: true,
+      schoolModeRestricted: true,
+      lastSignInAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Owner deletion succeeds (mirrors deleteUserProfile before Auth account deletion)
+  await assertSucceeds(aliceRef.delete());
+});
+
+// =============================================================================
+// 3. Cross-User Isolation & Enumeration Protection
+// =============================================================================
+
+test("Authenticated user cannot list /users collection or access another user's profile", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("users")
+      .doc(BOB_UID)
+      .set(validCreatePayload(BOB_UID, { displayName: "Bob Verma" }));
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  // Enumeration denied
+  await assertFails(aliceDb.collection("users").get());
+  await assertFails(
+    aliceDb.collection("users").where("uid", "==", ALICE_UID).get()
+  );
+
+  // Cross-user get, create, update, delete denied
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).get());
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(BOB_UID)
+      .set(validCreatePayload(BOB_UID))
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(BOB_UID).update({
+      displayName: "Hijacked Bob",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).delete());
+
+  // Spoofing another UID inside own doc path denied
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .set(validCreatePayload(BOB_UID))
+  );
+});
+
+// =============================================================================
+// 4. Schema Bounds, Immutability & Privilege-Escalation Guards
+// =============================================================================
+
+test("Rejects role escalation, shadow fields, and @DocumentId 'id' leakage", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceRef = aliceDb.collection("users").doc(ALICE_UID);
+
+  // Cannot self-assign ADMIN role on create
+  await assertFails(
+    aliceRef.set(validCreatePayload(ALICE_UID, { accountRole: "ADMIN" }))
+  );
+
+  // Cannot smuggle shadow fields or 'id'
+  await assertFails(
+    aliceRef.set(validCreatePayload(ALICE_UID, { isAdmin: true }))
+  );
+  await assertFails(
+    aliceRef.set(validCreatePayload(ALICE_UID, { id: ALICE_UID }))
+  );
+
+  // Seed valid profile and test update guards
+  await assertSucceeds(aliceRef.set(validCreatePayload(ALICE_UID)));
+
+  // Valid partial update on full profile (with email/photoUrl present) succeeds
+  await assertSucceeds(
+    aliceRef.update({
+      displayName: "Aarav Updated",
+      responseStyle: "CONCISE",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Cannot mutate immutable accountRole, uid, or createdAt
+  await assertFails(
+    aliceRef.update({
+      accountRole: "ADMIN",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceRef.update({
+      uid: BOB_UID,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceRef.update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceRef.update({
+      shadowFlag: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Rejects invalid enums, oversized strings, empty displayName, and future timestamps", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceRef = aliceDb.collection("users").doc(ALICE_UID);
+
+  // Empty displayName rejected
+  await assertFails(
+    aliceRef.set(validCreatePayload(ALICE_UID, { displayName: "" }))
+  );
+
+  // Oversized displayName (>120 chars) rejected
+  await assertFails(
+    aliceRef.set(
+      validCreatePayload(ALICE_UID, { displayName: "A".repeat(121) })
+    )
+  );
+
+  // Oversized email (>254 chars) rejected
+  await assertFails(
+    aliceRef.set(
+      validCreatePayload(ALICE_UID, {
+        email: `${"a".repeat(245)}@veltrix.io`,
+      })
+    )
+  );
+
+  // Oversized photoUrl (>1024 chars) rejected
+  await assertFails(
+    aliceRef.set(
+      validCreatePayload(ALICE_UID, {
+        photoUrl: `https://example.com/${"x".repeat(1020)}`,
+      })
+    )
+  );
+
+  // Invalid language enum rejected
+  await assertFails(
+    aliceRef.set(
+      validCreatePayload(ALICE_UID, { preferredLanguage: "FRENCH" })
+    )
+  );
+
+  // Invalid responseStyle enum rejected
+  await assertFails(
+    aliceRef.set(validCreatePayload(ALICE_UID, { responseStyle: "CHAOTIC" }))
+  );
+
+  // Tampered future createdAt / updatedAt rejected (ts <= request.time)
+  const futureDate = new Date(Date.now() + 60000);
+  await assertFails(
+    aliceRef.set(validCreatePayload(ALICE_UID, { createdAt: futureDate }))
+  );
+  await assertFails(
+    aliceRef.set(validCreatePayload(ALICE_UID, { updatedAt: futureDate }))
+  );
+});
