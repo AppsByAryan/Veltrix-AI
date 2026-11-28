@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.core.diagnostics.VeltrixDiagnostics
 import com.example.core.firebase.extractFirestoreException
 import com.example.core.firebase.friendlyFirestoreErrorMessage
 import com.example.data.conversations.ConversationRepository
@@ -93,6 +94,12 @@ class ConversationHistoryViewModel(
                         if (error is CancellationException && firestoreError == null) {
                             throw error
                         }
+                        VeltrixDiagnostics.logFirestore(
+                            event = "conversation_stream_failed",
+                            uid = authenticatedUser.uid,
+                            details = "code=${firestoreError?.code?.name ?: error.javaClass.simpleName}",
+                            isError = true
+                        )
                         emit(
                             ConversationStreamState.Failed(
                                 friendlyFirestoreErrorMessage(
@@ -293,6 +300,10 @@ class ConversationHistoryViewModel(
     }
 
     fun retrySync() {
+        VeltrixDiagnostics.logFirestore(
+            event = "conversation_stream_retry",
+            uid = authenticatedUser.uid
+        )
         mutationState.update { it.copy(errorMessage = null, statusMessage = null) }
         streamRestartTrigger.update { it + 1 }
     }

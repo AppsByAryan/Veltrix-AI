@@ -11,6 +11,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import com.example.core.diagnostics.VeltrixDiagnostics
 import com.example.domain.model.AssistantLanguage
 import java.util.Locale
 import java.util.UUID
@@ -87,6 +88,11 @@ class AndroidVeltrixVoiceController(
     ) {
         runOnMain {
             if (!isSpeechRecognitionAvailable()) {
+                VeltrixDiagnostics.logVoice(
+                    event = "stt_unavailable",
+                    details = "locale=${resolveLocaleTag(language)}",
+                    isError = true
+                )
                 onError("On-device speech recognition service is unavailable on this device. You can still chat by typing below.")
                 return@runOnMain
             }
@@ -96,7 +102,11 @@ class AndroidVeltrixVoiceController(
             val recognizer = runCatching {
                 SpeechRecognizer.createSpeechRecognizer(appContext)
             }.getOrElse { err ->
-                Log.w(TAG, "Unable to create SpeechRecognizer: ${err.message}")
+                VeltrixDiagnostics.logVoice(
+                    event = "stt_create_failed",
+                    details = "${err.javaClass.simpleName}: ${err.message}",
+                    isError = true
+                )
                 onError("Unable to start microphone speech recognition on this device.")
                 return@runOnMain
             }
@@ -105,7 +115,12 @@ class AndroidVeltrixVoiceController(
             var deliveredFinal = false
 
             recognizer.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) = Unit
+                override fun onReadyForSpeech(params: Bundle?) {
+                    VeltrixDiagnostics.logVoice(
+                        event = "stt_ready",
+                        details = "locale=${resolveLocaleTag(language)}"
+                    )
+                }
                 override fun onBeginningOfSpeech() = Unit
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
@@ -113,6 +128,11 @@ class AndroidVeltrixVoiceController(
 
                 override fun onError(error: Int) {
                     if (deliveredFinal) return
+                    VeltrixDiagnostics.logVoice(
+                        event = "stt_error",
+                        details = "code=$error locale=${resolveLocaleTag(language)}",
+                        isError = true
+                    )
                     val message = when (error) {
                         SpeechRecognizer.ERROR_AUDIO -> "Audio recording error. Check microphone access."
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required for voice input."
@@ -247,6 +267,7 @@ class AndroidVeltrixVoiceController(
             runOnMain {
                 if (status == TextToSpeech.SUCCESS) {
                     ttsReady = true
+                    VeltrixDiagnostics.logVoice(event = "tts_initialized", details = "status=SUCCESS")
                     textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
                             runOnMain { activeSpeechCallbacks?.onStart?.invoke() }
@@ -262,6 +283,7 @@ class AndroidVeltrixVoiceController(
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
+                            VeltrixDiagnostics.logVoice(event = "tts_playback_error", details = "legacy_callback", isError = true)
                             runOnMain {
                                 val cb = activeSpeechCallbacks
                                 activeSpeechCallbacks = null
@@ -270,6 +292,7 @@ class AndroidVeltrixVoiceController(
                         }
 
                         override fun onError(utteranceId: String?, errorCode: Int) {
+                            VeltrixDiagnostics.logVoice(event = "tts_playback_error", details = "code=$errorCode", isError = true)
                             runOnMain {
                                 val cb = activeSpeechCallbacks
                                 activeSpeechCallbacks = null
@@ -285,6 +308,7 @@ class AndroidVeltrixVoiceController(
                     }
                 } else {
                     ttsInitFailed = true
+                    VeltrixDiagnostics.logVoice(event = "tts_init_failed", details = "status=$status", isError = true)
                     val queued = pendingUtterance
                     pendingUtterance = null
                     queued?.callbacks?.onError?.invoke("Text-to-speech engine could not be initialised.")

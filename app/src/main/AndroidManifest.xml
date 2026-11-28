@@ -7,8 +7,14 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!-- Runtime permission for real-time microphone voice input (requested only on user action) -->
+    <!-- Optional camera hardware feature so tablets/devices without cameras can still install VELTRIX -->
+    <uses-feature
+        android:name="android.hardware.camera.any"
+        android:required="false" />
+
+    <!-- Runtime permissions for real-time microphone voice/transcription and CameraX AI vision (requested only on user action) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.CAMERA" />
 
     <!-- Package visibility for native SpeechRecognizer and TextToSpeech on Android 11+ -->
     <queries>

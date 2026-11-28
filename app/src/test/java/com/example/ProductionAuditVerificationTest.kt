@@ -1,5 +1,8 @@
 package com.example
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.example.core.diagnostics.VeltrixDiagnostics
 import com.example.core.firebase.sanitizeEmailForDiagnosticLog
 import com.example.core.memory.MemoryManager
 import com.example.data.auth.AuthHost
@@ -247,9 +250,71 @@ class ProductionAuditVerificationTest {
         assertNull(sanitizeEmailForDiagnosticLog(null, isDebugBuild = false))
     }
 
+    @Test
+    fun `VeltrixDiagnostics redacts emails tokens and hashes raw UIDs`() {
+        val rawUid = "firebase_secret_uid_987654321"
+        val line = VeltrixDiagnostics.formatLine(
+            event = "google_signin_failed",
+            uid = rawUid,
+            details = "user=alice@example.com token=Bearer eyJhbGciOiJIUzI1NiJ9.abc.def key=AIzaSyDummySecretValue1234567890"
+        )
+
+        assertFalse("Raw UID must never appear in diagnostic log", line.contains(rawUid))
+        assertFalse("Email must never appear in diagnostic log", line.contains("alice@example.com"))
+        assertFalse("JWT/Bearer token must never appear in diagnostic log", line.contains("eyJhbGci"))
+        assertFalse("API key pattern must never appear in diagnostic log", line.contains("AIzaSyDummy"))
+        assertTrue("Expected hashed uid# tag", line.contains("account=uid#"))
+        assertTrue("Expected email redaction marker", line.contains("[redacted-email]"))
+        assertTrue("Expected token redaction marker", line.contains("[redacted-token]"))
+    }
+
+    @Test
+    fun `AuthViewModel clears UID-scoped ViewModelStore on sign-out and account switch while preserving across rotation`() = runTest {
+        val userB = testUser.copy(uid = "audit_uid_002", displayName = "Meera Patel", email = "meera@veltrix.test")
+        val repo = AuditFakeAuthRepository(
+            initialUser = testUser,
+            recentLoginResult = AuthActionResult.Success(testUser),
+            switchTarget = userB
+        )
+        val vm = AuthViewModel(repo)
+        advanceUntilIdle()
+
+        // Same UID returns identical ViewModelStore (rotation-safe)
+        val ownerA1 = vm.getOrCreateSessionStoreOwner(testUser.uid)
+        val ownerA2 = vm.getOrCreateSessionStoreOwner(testUser.uid)
+        val trackedVmA = ViewModelProvider(ownerA1)[TrackedSessionViewModel::class.java]
+        val trackedVmASame = ViewModelProvider(ownerA2)[TrackedSessionViewModel::class.java]
+        assertTrue("Same UID must reuse ViewModel across recompositions/rotation", trackedVmA === trackedVmASame)
+        assertFalse(trackedVmA.wasCleared)
+
+        // Switching to Account B clears Account A's ViewModelStore immediately
+        vm.switchAccount(fakeHost)
+        advanceUntilIdle()
+        assertTrue("Switching accounts must clear Account A's ViewModels & listeners", trackedVmA.wasCleared)
+
+        val ownerB = vm.getOrCreateSessionStoreOwner(userB.uid)
+        val trackedVmB = ViewModelProvider(ownerB)[TrackedSessionViewModel::class.java]
+        assertFalse(trackedVmB.wasCleared)
+        assertFalse("Account B must receive a distinct ViewModel instance", trackedVmA === trackedVmB)
+
+        // Signing out clears Account B's ViewModelStore immediately
+        vm.signOut()
+        advanceUntilIdle()
+        assertTrue("Signing out must clear Account B's ViewModels & listeners", trackedVmB.wasCleared)
+    }
+
+    class TrackedSessionViewModel : ViewModel() {
+        var wasCleared = false
+        override fun onCleared() {
+            wasCleared = true
+            super.onCleared()
+        }
+    }
+
     private class AuditFakeAuthRepository(
         initialUser: AuthenticatedUser?,
-        private val recentLoginResult: AuthActionResult
+        private val recentLoginResult: AuthActionResult,
+        private val switchTarget: AuthenticatedUser? = null
     ) : AuthRepository {
         private val state = MutableStateFlow(initialUser)
         var deleteAccountCalls = 0
@@ -259,7 +324,14 @@ class ProductionAuditVerificationTest {
 
         override suspend fun attemptSilentSignIn(host: AuthHost): AuthActionResult = AuthActionResult.Cancelled
         override suspend fun signInWithGoogle(host: AuthHost): AuthActionResult = AuthActionResult.Cancelled
-        override suspend fun switchAccount(host: AuthHost): AuthActionResult = AuthActionResult.Cancelled
+        override suspend fun switchAccount(host: AuthHost): AuthActionResult {
+            return if (switchTarget != null) {
+                state.value = switchTarget
+                AuthActionResult.Success(switchTarget)
+            } else {
+                AuthActionResult.Cancelled
+            }
+        }
         override suspend fun signOut(): Result<Unit> {
             state.value = null
             return Result.success(Unit)

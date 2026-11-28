@@ -1,7 +1,6 @@
 package com.example.ui.assistant
 
 import android.content.Context
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -9,15 +8,21 @@ import com.example.core.ai.AiChatTurn
 import com.example.core.ai.FirebaseVeltrixAiClient
 import com.example.core.ai.VeltrixAiClient
 import com.example.core.ai.VeltrixPromptBuilder
+import com.example.core.diagnostics.VeltrixDiagnostics
 import com.example.core.memory.MemoryContextRetriever
 import com.example.core.memory.MemoryManager
 import com.example.core.memory.MemoryRetrievalStatus
 import com.example.core.memory.RetrievedMemoryContext
+import com.example.core.voice.AndroidAudioRecorder
 import com.example.core.voice.AndroidVeltrixVoiceController
+import com.example.core.voice.AudioRecorder
+import com.example.core.voice.FirebaseGeminiLiveVoiceClient
+import com.example.core.voice.LiveVoiceSessionClient
 import com.example.core.voice.VoiceSessionController
 import com.example.data.memory.FirestoreMemoryRepository
 import com.example.data.user.FirestoreUserRepository
 import com.example.domain.model.ActionSafetyLevel
+import com.example.domain.model.AssistantLanguage
 import com.example.domain.model.AuthenticatedUser
 import com.example.domain.model.ConversationEntry
 import com.example.domain.model.ConversationSourceChannel
@@ -32,16 +37,21 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class VeltrixAiUiState(
     val orbState: OrbState = OrbState.IDLE,
     val isLiveSessionActive: Boolean = false,
+    val isGeminiLiveConnected: Boolean = false,
+    val isLiveConnecting: Boolean = false,
     val isListening: Boolean = false,
     val isSpeaking: Boolean = false,
     val isMicrophoneMuted: Boolean = false,
@@ -53,31 +63,50 @@ data class VeltrixAiUiState(
     val recentConversations: List<ConversationEntry> = emptyList(),
     val statusBannerMessage: String? = null,
     val aiErrorMessage: String? = null,
-    val confirmedMemorySaveNotice: String? = null
+    val confirmedMemorySaveNotice: String? = null,
+    val isRecordingForTranscription: Boolean = false,
+    val isTranscribingAudio: Boolean = false,
+    val transcribedAudioText: String = "",
+    val transcriptionErrorMessage: String? = null
 )
 
 /**
- * UID-scoped Stage 4 AI & Voice Conversation coordinator.
+ * UID-scoped AI, Gemini Live Voice, and Audio Transcription coordinator.
  *
  * Connects:
  * 1. Concise pre-conversation memory retrieval (`MemoryContextRetriever`) — bounded & resilient.
- * 2. Real-time streaming Gemini responses via Firebase AI Logic (`VeltrixAiClient`).
- * 3. Live voice capture & TTS playback with barge-in interruption (`VoiceSessionController`).
- * 4. Post-turn selective memory extraction + safety filter + Firestore-confirmed saves (`MemoryManager`).
+ * 2. Real-time full-duplex Gemini Live API voice conversations (`gemini-3.8-live`) via `LiveVoiceSessionClient`.
+ * 3. Dedicated microphone audio transcription (`gemini-3.5-transcribe`) via `AudioRecorder` + `VeltrixAiClient`.
+ * 4. Streaming text Gemini responses (`gemini-3.8-flash`) via Firebase AI Logic (`VeltrixAiClient`).
+ * 5. Post-turn selective memory extraction + safety filter + Firestore-confirmed saves (`MemoryManager`).
  */
 class VeltrixAiConversationViewModel(
     private val aiClient: VeltrixAiClient,
     private val memoryContextRetriever: MemoryContextRetriever,
     private val memoryManager: MemoryManager,
     private val authenticatedUser: AuthenticatedUser,
-    private val voiceController: VoiceSessionController? = null
+    private val voiceController: VoiceSessionController? = null,
+    private val liveVoiceClient: LiveVoiceSessionClient? = null,
+    private val audioRecorder: AudioRecorder? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(VeltrixAiUiState())
     val uiState: StateFlow<VeltrixAiUiState> = _uiState.asStateFlow()
 
     private var activeGenerationJob: Job? = null
+    private var activeLiveSessionJob: Job? = null
+    private var activeTranscriptionJob: Job? = null
     private var activeMemorySaveJob: Job? = null
+
+    // Active Gemini Live session context for persisting completed spoken turns
+    private var liveSessionLanguage: AssistantLanguage = AssistantLanguage.ENGLISH
+    private var liveSessionMemoryEnabled: Boolean = true
+    private var liveSessionCachedMemories: List<MemoryItem>? = null
+    private var liveSessionOnConversationRecorded: (ConversationEntry, ConversationSourceChannel) -> Unit = { _, _ -> }
+    private var liveUserTurnBuffer = StringBuilder()
+    private var liveAssistantTurnBuffer = StringBuilder()
+    private val liveTranscriptLock = Any()
 
     fun onTextInputChanged(newText: String) {
         _uiState.update { it.copy(textInput = newText) }
@@ -85,6 +114,9 @@ class VeltrixAiConversationViewModel(
 
     fun setOrbStatePreview(newState: OrbState) {
         activeGenerationJob?.cancel()
+        if (_uiState.value.isGeminiLiveConnected || _uiState.value.isLiveConnecting) {
+            stopGeminiLiveSession(statusMessage = null)
+        }
         voiceController?.stopListening()
         voiceController?.interruptSpeech()
         _uiState.update {
@@ -100,18 +132,26 @@ class VeltrixAiConversationViewModel(
     }
 
     fun toggleMute() {
-        _uiState.update { state ->
-            val nextMuted = !state.isMicrophoneMuted
-            if (nextMuted) {
-                voiceController?.stopListening()
-                voiceController?.interruptSpeech()
+        val wasLive = _uiState.value.isGeminiLiveConnected || _uiState.value.isLiveConnecting
+        val nextMuted = !_uiState.value.isMicrophoneMuted
+        if (nextMuted) {
+            if (wasLive) {
+                stopGeminiLiveSession(statusMessage = "Microphone muted • Gemini Live session paused.")
             }
+            voiceController?.stopListening()
+            voiceController?.interruptSpeech()
+            if (_uiState.value.isRecordingForTranscription) {
+                audioRecorder?.cancelRecording()
+            }
+        }
+        _uiState.update { state ->
             state.copy(
                 isMicrophoneMuted = nextMuted,
                 isListening = if (nextMuted) false else state.isListening,
                 isSpeaking = if (nextMuted) false else state.isSpeaking,
+                isRecordingForTranscription = if (nextMuted) false else state.isRecordingForTranscription,
                 statusBannerMessage = if (nextMuted) {
-                    "Microphone & voice output muted"
+                    if (wasLive) "Microphone muted • Gemini Live session ended." else "Microphone & voice output muted"
                 } else {
                     "Microphone & voice output unmuted"
                 }
@@ -120,9 +160,9 @@ class VeltrixAiConversationViewModel(
     }
 
     /**
-     * Starts, interrupts (barge-in), or stops a live voice conversation.
-     * Pre-warms concise memory context before listening, and continues seamlessly
-     * even if Firestore memory retrieval fails (`DEGRADED_FAILURE`).
+     * Starts or stops a real-time voice conversation.
+     * Uses Firebase AI Logic Gemini Live API (`gemini-3.8-live`) when configured,
+     * with seamless fallback to on-device SpeechRecognizer + TTS when Live client is absent.
      */
     fun toggleVoiceSession(
         hasMicPermission: Boolean,
@@ -134,10 +174,22 @@ class VeltrixAiConversationViewModel(
         externalRecentConversations: List<ConversationEntry> = emptyList(),
         onConversationRecorded: (ConversationEntry, ConversationSourceChannel) -> Unit = { _, _ -> }
     ) {
+        if (liveVoiceClient != null) {
+            toggleGeminiLiveSession(
+                hasMicPermission = hasMicPermission,
+                userProfile = userProfile,
+                settings = settings,
+                deviceSnapshot = deviceSnapshot,
+                cachedMemories = cachedMemories,
+                memoryEnabled = memoryEnabled,
+                onConversationRecorded = onConversationRecorded
+            )
+            return
+        }
+
         val current = _uiState.value
 
-        // Barge-in voice interruption: while VELTRIX is speaking, tapping the orb/button
-        // immediately stops TTS and resumes listening when voiceInterruptionEnabled is on.
+        // Legacy fallback barge-in interruption for SpeechRecognizer + TTS mode
         if (current.isLiveSessionActive && current.isSpeaking && settings.voiceInterruptionEnabled) {
             voiceController?.interruptSpeech()
             beginVoiceListening(
@@ -152,21 +204,14 @@ class VeltrixAiConversationViewModel(
             return
         }
 
-        // End active voice session
+        // End active fallback voice session
         if (current.isLiveSessionActive) {
             endVoiceSession(statusMessage = "Voice conversation ended • VELTRIX returned to Standby.")
             return
         }
 
         if (!hasMicPermission) {
-            _uiState.update {
-                it.copy(
-                    orbState = OrbState.ERROR,
-                    isLiveSessionActive = false,
-                    isListening = false,
-                    aiErrorMessage = "Microphone permission (RECORD_AUDIO) is required for live voice conversations."
-                )
-            }
+            reportMicPermissionDenied()
             return
         }
 
@@ -203,6 +248,462 @@ class VeltrixAiConversationViewModel(
                 memoryEnabled = memoryEnabled,
                 externalRecentConversations = externalRecentConversations,
                 onConversationRecorded = onConversationRecorded
+            )
+        }
+    }
+
+    private fun toggleGeminiLiveSession(
+        hasMicPermission: Boolean,
+        userProfile: UserProfile?,
+        settings: VeltrixUserSettings,
+        deviceSnapshot: DeviceCapabilitySnapshot?,
+        cachedMemories: List<MemoryItem>?,
+        memoryEnabled: Boolean,
+        onConversationRecorded: (ConversationEntry, ConversationSourceChannel) -> Unit
+    ) {
+        val current = _uiState.value
+        if (current.isLiveSessionActive || current.isLiveConnecting || current.isGeminiLiveConnected) {
+            stopGeminiLiveSession(statusMessage = "Gemini Live voice conversation ended • VELTRIX returned to Standby.")
+            return
+        }
+
+        if (!hasMicPermission) {
+            reportMicPermissionDenied()
+            return
+        }
+
+        // Stop any active audio clip recording to avoid microphone hardware conflict
+        if (current.isRecordingForTranscription) {
+            audioRecorder?.cancelRecording()
+            _uiState.update { it.copy(isRecordingForTranscription = false) }
+        }
+
+        if (current.isMicrophoneMuted) {
+            _uiState.update { it.copy(isMicrophoneMuted = false) }
+        }
+
+        activeGenerationJob?.cancel()
+        activeLiveSessionJob?.cancel()
+        synchronized(liveTranscriptLock) {
+            liveUserTurnBuffer = StringBuilder()
+            liveAssistantTurnBuffer = StringBuilder()
+        }
+
+        val activeLang = userProfile?.resolvedLanguage ?: settings.language
+        liveSessionLanguage = activeLang
+        liveSessionMemoryEnabled = memoryEnabled
+        liveSessionCachedMemories = cachedMemories
+        liveSessionOnConversationRecorded = onConversationRecorded
+
+        activeLiveSessionJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    orbState = OrbState.THINKING,
+                    isLiveSessionActive = true,
+                    isLiveConnecting = true,
+                    isGeminiLiveConnected = false,
+                    isListening = false,
+                    isSpeaking = false,
+                    liveTranscript = "",
+                    streamingResponse = "",
+                    aiErrorMessage = null,
+                    statusBannerMessage = "Connecting to Gemini Live (${FirebaseVeltrixAiClient.MODEL_LIVE_CONVERSATION})…"
+                )
+            }
+
+            // 1. Pre-warm relevant saved memories (gracefully degrades on Firestore error)
+            val prewarm = memoryContextRetriever.retrieveRelevantContext(
+                userId = authenticatedUser.uid,
+                query = null,
+                memoryEnabled = memoryEnabled,
+                cachedMemories = cachedMemories
+            )
+            if (prewarm.selectedMemories.isNotEmpty()) {
+                val usedIds = prewarm.selectedMemories.map { it.id }.filter { it.isNotBlank() }
+                viewModelScope.launch {
+                    memoryContextRetriever.markReferencedSafely(authenticatedUser.uid, usedIds)
+                }
+            }
+
+            val degradedNotice = if (prewarm.status == MemoryRetrievalStatus.DEGRADED_FAILURE) {
+                "Memory temporarily unavailable — continuing Gemini Live without saved context."
+            } else {
+                null
+            }
+
+            _uiState.update {
+                it.copy(
+                    activeMemoryContextCount = prewarm.selectedMemories.size,
+                    memoryContextStatus = prewarm.status
+                )
+            }
+
+            // 2. Build personalised system instruction
+            val systemInstruction = VeltrixPromptBuilder.buildSystemInstruction(
+                userProfile = userProfile,
+                settings = settings,
+                memoryContext = prewarm,
+                deviceSnapshot = deviceSnapshot,
+                isVoiceSession = true
+            )
+
+            // 3. Connect and launch full-duplex real-time audio conversation via Gemini Live API
+            val client = liveVoiceClient ?: return@launch
+            val result = client.startLiveConversation(
+                systemInstruction = systemInstruction,
+                language = activeLang,
+                enableInterruptions = settings.voiceInterruptionEnabled,
+                onConnected = {
+                    _uiState.update {
+                        it.copy(
+                            orbState = OrbState.LISTENING,
+                            isLiveSessionActive = true,
+                            isLiveConnecting = false,
+                            isGeminiLiveConnected = true,
+                            isListening = true,
+                            isSpeaking = false,
+                            aiErrorMessage = null,
+                            statusBannerMessage = degradedNotice
+                                ?: "Gemini Live connected • Speak naturally or interrupt anytime."
+                        )
+                    }
+                },
+                onUserTranscript = { chunk ->
+                    handleLiveUserTranscriptChunk(chunk)
+                },
+                onAssistantTranscript = { chunk ->
+                    handleLiveAssistantTranscriptChunk(chunk)
+                },
+                onGoAway = { notice ->
+                    flushPendingLiveTurnIfReady()
+                    _uiState.update {
+                        it.copy(statusBannerMessage = notice)
+                    }
+                },
+                onError = { errorText ->
+                    flushPendingLiveTurnIfReady()
+                    _uiState.update {
+                        it.copy(
+                            orbState = OrbState.ERROR,
+                            isLiveSessionActive = false,
+                            isLiveConnecting = false,
+                            isGeminiLiveConnected = false,
+                            isListening = false,
+                            isSpeaking = false,
+                            aiErrorMessage = errorText
+                        )
+                    }
+                }
+            )
+
+            result.onFailure { err ->
+                val message = err.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Unable to connect to Gemini Live right now. Please check your connection and try again."
+                _uiState.update {
+                    it.copy(
+                        orbState = OrbState.ERROR,
+                        isLiveSessionActive = false,
+                        isLiveConnecting = false,
+                        isGeminiLiveConnected = false,
+                        isListening = false,
+                        isSpeaking = false,
+                        aiErrorMessage = it.aiErrorMessage ?: message
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleLiveUserTranscriptChunk(chunk: String) {
+        val currentUserText: String
+        synchronized(liveTranscriptLock) {
+            // Starting a fresh user utterance after VELTRIX spoke -> persist the completed exchange
+            if (liveAssistantTurnBuffer.isNotBlank() && liveUserTurnBuffer.isNotBlank()) {
+                val finishedUser = liveUserTurnBuffer.toString().trim()
+                val finishedAssistant = liveAssistantTurnBuffer.toString().trim()
+                liveUserTurnBuffer = StringBuilder()
+                liveAssistantTurnBuffer = StringBuilder()
+                recordLiveCompletedTurn(finishedUser, finishedAssistant)
+            }
+            liveUserTurnBuffer.append(chunk)
+            currentUserText = liveUserTurnBuffer.toString().trim()
+        }
+        _uiState.update {
+            it.copy(
+                orbState = OrbState.LISTENING,
+                isListening = true,
+                isSpeaking = false,
+                liveTranscript = currentUserText
+            )
+        }
+    }
+
+    private fun handleLiveAssistantTranscriptChunk(chunk: String) {
+        val currentAssistantText: String
+        synchronized(liveTranscriptLock) {
+            liveAssistantTurnBuffer.append(chunk)
+            currentAssistantText = liveAssistantTurnBuffer.toString().trim()
+        }
+        _uiState.update {
+            it.copy(
+                orbState = OrbState.SPEAKING,
+                isListening = false,
+                isSpeaking = true,
+                streamingResponse = currentAssistantText
+            )
+        }
+    }
+
+    private fun flushPendingLiveTurnIfReady() {
+        val finishedUser: String
+        val finishedAssistant: String
+        synchronized(liveTranscriptLock) {
+            finishedUser = liveUserTurnBuffer.toString().trim()
+            finishedAssistant = liveAssistantTurnBuffer.toString().trim()
+            liveUserTurnBuffer = StringBuilder()
+            liveAssistantTurnBuffer = StringBuilder()
+        }
+        if (finishedUser.isNotEmpty() && finishedAssistant.isNotEmpty()) {
+            recordLiveCompletedTurn(finishedUser, finishedAssistant)
+        }
+    }
+
+    private fun recordLiveCompletedTurn(userPrompt: String, assistantReply: String) {
+        val safetyLevel = classifyActionSafety(userPrompt)
+        val entry = ConversationEntry(
+            id = UUID.randomUUID().toString(),
+            title = summarizeTitle(userPrompt),
+            userPrompt = userPrompt,
+            assistantResponse = assistantReply,
+            timestampLabel = formatNow(),
+            language = liveSessionLanguage,
+            safetyClassification = safetyLevel,
+            modeTag = "Gemini Live"
+        )
+        _uiState.update { state ->
+            state.copy(
+                recentConversations = listOf(entry) + state.recentConversations
+            )
+        }
+        liveSessionOnConversationRecorded(entry, ConversationSourceChannel.VOICE)
+
+        if (liveSessionMemoryEnabled) {
+            scheduleSelectiveMemorySave(
+                userMessage = userPrompt,
+                assistantReply = assistantReply,
+                cachedMemories = liveSessionCachedMemories
+            )
+        }
+    }
+
+    private fun stopGeminiLiveSession(statusMessage: String?) {
+        activeLiveSessionJob?.cancel()
+        activeLiveSessionJob = null
+        flushPendingLiveTurnIfReady()
+        viewModelScope.launch {
+            liveVoiceClient?.stopLiveConversation()
+        }
+        _uiState.update {
+            it.copy(
+                orbState = OrbState.IDLE,
+                isLiveSessionActive = false,
+                isLiveConnecting = false,
+                isGeminiLiveConnected = false,
+                isListening = false,
+                isSpeaking = false,
+                liveTranscript = "",
+                streamingResponse = "",
+                statusBannerMessage = statusMessage
+            )
+        }
+    }
+
+    /**
+     * Streams a JPEG camera snapshot directly into an active Gemini Live (`gemini-3.8-live`)
+     * conversation so the user can discuss what their CameraX viewfinder sees in real time.
+     */
+    fun sendLiveCameraFrame(
+        jpegBytes: ByteArray,
+        promptHint: String? = null,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        val client = liveVoiceClient
+        if (client == null || !_uiState.value.isGeminiLiveConnected) {
+            onResult(Result.failure(IllegalStateException("Start a Gemini Live voice conversation first.")))
+            return
+        }
+        viewModelScope.launch {
+            val frameResult = client.sendVideoFrame(jpegBytes)
+            if (frameResult.isSuccess && !promptHint.isNullOrBlank()) {
+                client.sendTextPrompt(promptHint.trim())
+            }
+            onResult(frameResult)
+        }
+    }
+
+    /**
+     * Starts or stops microphone audio capture and transcribes it using `gemini-3.5-transcribe`.
+     */
+    fun toggleAudioTranscriptionRecording(
+        hasMicPermission: Boolean,
+        language: AssistantLanguage
+    ) {
+        val recorder = audioRecorder
+        if (recorder == null) {
+            _uiState.update {
+                it.copy(transcriptionErrorMessage = "Audio recording is unavailable on this device.")
+            }
+            return
+        }
+
+        if (_uiState.value.isTranscribingAudio) {
+            return
+        }
+
+        if (_uiState.value.isRecordingForTranscription) {
+            // Stop recording and send bytes to gemini-3.5-transcribe
+            activeTranscriptionJob?.cancel()
+            activeTranscriptionJob = viewModelScope.launch {
+                _uiState.update {
+                    it.copy(
+                        isRecordingForTranscription = false,
+                        isTranscribingAudio = true,
+                        transcriptionErrorMessage = null
+                    )
+                }
+
+                val recordedResult = withContext(ioDispatcher) {
+                    recorder.stopAndReadAudio()
+                }
+                val recorded = recordedResult.getOrElse { err ->
+                    _uiState.update {
+                        it.copy(
+                            isTranscribingAudio = false,
+                            transcriptionErrorMessage = err.localizedMessage
+                                ?: "Could not capture microphone audio. Please try again."
+                        )
+                    }
+                    return@launch
+                }
+
+                val transcribeResult = aiClient.transcribeAudio(
+                    audioBytes = recorded.bytes,
+                    mimeType = recorded.mimeType,
+                    language = language
+                )
+
+                transcribeResult
+                    .onSuccess { transcript ->
+                        _uiState.update {
+                            it.copy(
+                                isTranscribingAudio = false,
+                                transcribedAudioText = transcript,
+                                transcriptionErrorMessage = null,
+                                statusBannerMessage = "Audio transcribed with ${FirebaseVeltrixAiClient.MODEL_AUDIO_TRANSCRIBE}."
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        _uiState.update {
+                            it.copy(
+                                isTranscribingAudio = false,
+                                transcriptionErrorMessage = err.localizedMessage?.takeIf { msg -> msg.isNotBlank() }
+                                    ?: "Audio transcription failed. Check your connection and try again."
+                            )
+                        }
+                    }
+            }
+            return
+        }
+
+        // Starting a new audio recording
+        if (!hasMicPermission) {
+            VeltrixDiagnostics.logVoice(
+                event = "transcribe_mic_permission_denied",
+                uid = authenticatedUser.uid,
+                isError = true
+            )
+            _uiState.update {
+                it.copy(
+                    transcriptionErrorMessage = "Microphone permission (RECORD_AUDIO) is required to record audio for transcription."
+                )
+            }
+            return
+        }
+
+        // Release microphone from any active voice session before recording
+        if (_uiState.value.isGeminiLiveConnected || _uiState.value.isLiveConnecting) {
+            stopGeminiLiveSession(statusMessage = null)
+        } else if (_uiState.value.isLiveSessionActive) {
+            endVoiceSession(statusMessage = null)
+        }
+
+        val startResult = recorder.startRecording()
+        startResult
+            .onSuccess {
+                _uiState.update {
+                    it.copy(
+                        isRecordingForTranscription = true,
+                        isMicrophoneMuted = false,
+                        transcriptionErrorMessage = null,
+                        statusBannerMessage = "Recording voice note… Tap Stop & Transcribe when finished."
+                    )
+                }
+            }
+            .onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isRecordingForTranscription = false,
+                        transcriptionErrorMessage = err.localizedMessage
+                            ?: "Unable to start microphone recording."
+                    )
+                }
+            }
+    }
+
+    fun insertTranscribedTextIntoPrompt() {
+        val transcript = _uiState.value.transcribedAudioText.trim()
+        if (transcript.isEmpty()) return
+        _uiState.update { state ->
+            val merged = if (state.textInput.isBlank()) {
+                transcript
+            } else {
+                "${state.textInput.trim()} $transcript"
+            }
+            state.copy(
+                textInput = merged,
+                transcribedAudioText = ""
+            )
+        }
+    }
+
+    fun clearTranscribedAudio() {
+        _uiState.update {
+            it.copy(
+                transcribedAudioText = "",
+                transcriptionErrorMessage = null
+            )
+        }
+    }
+
+    fun dismissTranscriptionError() {
+        _uiState.update { it.copy(transcriptionErrorMessage = null) }
+    }
+
+    private fun reportMicPermissionDenied() {
+        VeltrixDiagnostics.logVoice(
+            event = "mic_permission_denied",
+            uid = authenticatedUser.uid,
+            isError = true
+        )
+        _uiState.update {
+            it.copy(
+                orbState = OrbState.ERROR,
+                isLiveSessionActive = false,
+                isLiveConnecting = false,
+                isGeminiLiveConnected = false,
+                isListening = false,
+                aiErrorMessage = "Microphone permission (RECORD_AUDIO) is required for live voice conversations."
             )
         }
     }
@@ -301,7 +802,7 @@ class VeltrixAiConversationViewModel(
      * 1. 3-tier Action Safety Classifier (blocks NEVER_AUTONOMOUS before any AI execution).
      * 2. Concise pre-conversation memory retrieval (gracefully degrades on Firestore error).
      * 3. Streaming Gemini 3.8 Flash response via Firebase AI Logic.
-     * 4. Optional natural TTS playback for voice sessions.
+     * 4. Optional natural TTS playback for legacy voice sessions.
      * 5. Background selective memory extraction + Firestore-confirmed persistence.
      */
     fun submitPrompt(
@@ -440,7 +941,12 @@ class VeltrixAiConversationViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Gemini conversation failed", e)
+                VeltrixDiagnostics.logGemini(
+                    event = "conversation_turn_failed",
+                    uid = authenticatedUser.uid,
+                    details = "voice=$isVoiceTurn memStatus=${memoryContext.status} type=${e.javaClass.simpleName} msg=${e.message}",
+                    isError = true
+                )
                 val clearMessage = e.localizedMessage?.takeIf { it.isNotBlank() }
                     ?: "VELTRIX could not reach Gemini right now. Please check your connection and try again."
                 _uiState.update {
@@ -503,7 +1009,7 @@ class VeltrixAiConversationViewModel(
                 if (isVoiceTurn) ConversationSourceChannel.VOICE else ConversationSourceChannel.TEXT
             )
 
-            // 4. Natural spoken playback for voice sessions + continuous listening handoff
+            // 4. Natural spoken playback for fallback voice sessions + continuous listening handoff
             if (shouldSpeak) {
                 voiceController.speak(
                     text = finalReply,
@@ -663,7 +1169,11 @@ class VeltrixAiConversationViewModel(
     override fun onCleared() {
         super.onCleared()
         activeGenerationJob?.cancel()
+        activeLiveSessionJob?.cancel()
+        activeTranscriptionJob?.cancel()
         activeMemorySaveJob?.cancel()
+        audioRecorder?.cancelRecording()
+        liveVoiceClient?.release()
         voiceController?.release()
     }
 
@@ -712,12 +1222,16 @@ class VeltrixAiConversationViewModel(
                 val retriever = MemoryContextRetriever(memoryRepository)
                 val aiClient = FirebaseVeltrixAiClient()
                 val voiceController = AndroidVeltrixVoiceController(appContext)
+                val liveVoiceClient = FirebaseGeminiLiveVoiceClient(appContext)
+                val audioRecorder = AndroidAudioRecorder(appContext)
                 return VeltrixAiConversationViewModel(
                     aiClient = aiClient,
                     memoryContextRetriever = retriever,
                     memoryManager = memoryManager,
                     authenticatedUser = authenticatedUser,
-                    voiceController = voiceController
+                    voiceController = voiceController,
+                    liveVoiceClient = liveVoiceClient,
+                    audioRecorder = audioRecorder
                 ) as T
             }
         }

@@ -3,7 +3,10 @@ package com.example.ui.auth
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewModelScope
+import com.example.core.diagnostics.VeltrixDiagnostics
 import com.example.data.auth.AuthHost
 import com.example.data.auth.AuthRepository
 import com.example.data.auth.FirebaseAuthRepository
@@ -36,9 +39,62 @@ class AuthViewModel(
     )
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
 
+    // Rotation-safe UID-scoped ViewModelStore registry.
+    // Survives configuration changes for the active user, and immediately invokes onCleared()
+    // on all previous user-scoped ViewModels (detaching Firestore listeners & voice resources)
+    // the moment the user signs out or switches Firebase accounts.
+    private var activeSessionUid: String? = authRepository.currentUser?.uid
+    private var activeSessionStore: ViewModelStore? =
+        if (activeSessionUid != null) ViewModelStore() else null
+
+    @Synchronized
+    fun getOrCreateSessionStoreOwner(uid: String): ViewModelStoreOwner {
+        if (activeSessionUid != uid || activeSessionStore == null) {
+            clearActiveSessionStore(reason = "switch_to_${VeltrixDiagnostics.uidTag(uid)}")
+            activeSessionUid = uid
+            activeSessionStore = ViewModelStore()
+            VeltrixDiagnostics.logAuth(
+                event = "session_store_created",
+                uid = uid,
+                details = "isolated_uid_scope=true"
+            )
+        }
+        val store = requireNotNull(activeSessionStore)
+        return object : ViewModelStoreOwner {
+            override val viewModelStore: ViewModelStore = store
+        }
+    }
+
+    @Synchronized
+    private fun clearActiveSessionStore(reason: String) {
+        val priorUid = activeSessionUid
+        val priorStore = activeSessionStore
+        activeSessionUid = null
+        activeSessionStore = null
+        if (priorStore != null) {
+            priorStore.clear()
+            VeltrixDiagnostics.logAuth(
+                event = "session_store_cleared",
+                uid = priorUid,
+                details = "reason=$reason"
+            )
+        }
+    }
+
     init {
         viewModelScope.launch {
             authRepository.authStateFlow.collect { user ->
+                val newUid = user?.uid
+                if (activeSessionUid != null && activeSessionUid != newUid) {
+                    clearActiveSessionStore(
+                        reason = if (newUid == null) "signed_out" else "account_switched"
+                    )
+                }
+                VeltrixDiagnostics.logAuth(
+                    event = if (user != null) "auth_state_authenticated" else "auth_state_unauthenticated",
+                    uid = newUid,
+                    details = "provider=${user?.providerId ?: "none"}"
+                )
                 _uiState.update { state ->
                     state.copy(
                         authState = if (user != null) {
@@ -50,6 +106,11 @@ class AuthViewModel(
                 }
             }
         }
+    }
+
+    override fun onCleared() {
+        clearActiveSessionStore(reason = "auth_viewmodel_cleared")
+        super.onCleared()
     }
 
     fun attemptSilentSignInIfNeeded(host: AuthHost) {
@@ -166,7 +227,18 @@ class AuthViewModel(
         }
 
         viewModelScope.launch {
+            val signingOutUid = (_uiState.value.authState as? AuthState.Authenticated)?.user?.uid
+            VeltrixDiagnostics.logAuth(event = "sign_out_started", uid = signingOutUid)
+            // Tear down user-scoped ViewModels & Firestore listeners BEFORE revoking auth
+            // to avoid transient PERMISSION_DENIED errors on active listeners.
+            clearActiveSessionStore(reason = "explicit_sign_out")
             val result = authRepository.signOut()
+            VeltrixDiagnostics.logAuth(
+                event = if (result.isSuccess) "sign_out_succeeded" else "sign_out_failed",
+                uid = signingOutUid,
+                details = result.exceptionOrNull()?.javaClass?.simpleName.orEmpty(),
+                isError = result.isFailure
+            )
             _uiState.update { state ->
                 state.copy(
                     authState = AuthState.Unauthenticated,
@@ -241,9 +313,11 @@ class AuthViewModel(
                 }
             }
 
-            // STEP 3: Delete Firebase Authentication account and clear Credential Manager state.
+            // STEP 3: Clear active Firestore listeners before deleting Firebase Auth account.
+            clearActiveSessionStore(reason = "account_deletion")
             when (val result = authRepository.deleteAccount(host)) {
                 is AuthActionResult.Success -> {
+                    VeltrixDiagnostics.logAuth(event = "account_delete_succeeded", uid = currentUid)
                     _uiState.update {
                         it.copy(
                             authState = AuthState.Unauthenticated,
@@ -254,6 +328,7 @@ class AuthViewModel(
                     }
                 }
                 AuthActionResult.Cancelled -> {
+                    VeltrixDiagnostics.logAuth(event = "account_delete_cancelled", uid = currentUid)
                     _uiState.update {
                         it.copy(
                             isBusy = false,
@@ -262,9 +337,20 @@ class AuthViewModel(
                     }
                 }
                 is AuthActionResult.RequiresRecentLogin -> {
+                    VeltrixDiagnostics.logAuth(
+                        event = "account_delete_requires_recent_login",
+                        uid = currentUid,
+                        isError = true
+                    )
                     _uiState.update { it.copy(isBusy = false, errorMessage = result.message) }
                 }
                 is AuthActionResult.Failure -> {
+                    VeltrixDiagnostics.logAuth(
+                        event = "account_delete_failed",
+                        uid = currentUid,
+                        details = result.message,
+                        isError = true
+                    )
                     _uiState.update { it.copy(isBusy = false, errorMessage = result.message) }
                 }
             }

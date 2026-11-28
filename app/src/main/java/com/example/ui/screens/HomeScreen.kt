@@ -36,10 +36,12 @@ import androidx.compose.material.icons.automirrored.filled.ScreenShare
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
@@ -53,6 +55,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -110,6 +113,12 @@ fun VeltrixHomeScreen(
     historyUiState: com.example.domain.model.ConversationHistoryUiState = com.example.domain.model.ConversationHistoryUiState.Loading,
     isOnline: Boolean = true,
     isSpeaking: Boolean = false,
+    isGeminiLiveConnected: Boolean = false,
+    isLiveConnecting: Boolean = false,
+    isRecordingForTranscription: Boolean = false,
+    isTranscribingAudio: Boolean = false,
+    transcribedAudioText: String = "",
+    transcriptionErrorMessage: String? = null,
     streamingResponse: String = "",
     liveTranscript: String = "",
     activeMemoryContextCount: Int = 0,
@@ -122,6 +131,10 @@ fun VeltrixHomeScreen(
     onDismissConfirmedMemoryNotice: () -> Unit = {},
     onSelectOrbState: (OrbState) -> Unit,
     onToggleVoiceSession: (Boolean) -> Unit,
+    onToggleAudioTranscription: (Boolean) -> Unit = {},
+    onInsertTranscribedText: () -> Unit = {},
+    onClearTranscribedAudio: () -> Unit = {},
+    onDismissTranscriptionError: () -> Unit = {},
     onToggleMute: () -> Unit,
     onTextInputChanged: (String) -> Unit,
     onSubmitPrompt: (String?) -> Unit,
@@ -145,8 +158,14 @@ fun VeltrixHomeScreen(
         onToggleVoiceSession(granted)
     }
 
+    val transcribeMicPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        onToggleAudioTranscription(granted)
+    }
+
     val startOrStopVoiceAction = {
-        if (uiState.isLiveSessionActive) {
+        if (uiState.isLiveSessionActive || isLiveConnecting || isGeminiLiveConnected) {
             onToggleVoiceSession(true)
         } else {
             val isGranted = ContextCompat.checkSelfPermission(
@@ -158,6 +177,23 @@ fun VeltrixHomeScreen(
                 onToggleVoiceSession(true)
             } else {
                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
+    val startOrStopTranscribeAction = {
+        if (isRecordingForTranscription) {
+            onToggleAudioTranscription(true)
+        } else {
+            val isGranted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+
+            if (isGranted) {
+                onToggleAudioTranscription(true)
+            } else {
+                transcribeMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
     }
@@ -668,9 +704,13 @@ fun VeltrixHomeScreen(
                                 )
                         )
                         Text(
-                            text = "${uiState.orbState.badgeCode} • ${uiState.orbState.displayTitle}",
+                            text = when {
+                                isLiveConnecting -> "GEMINI LIVE • CONNECTING"
+                                isGeminiLiveConnected -> "${androidx.compose.ui.res.stringResource(R.string.live_voice_badge)} • ${uiState.orbState.displayTitle}"
+                                else -> "${uiState.orbState.badgeCode} • ${uiState.orbState.displayTitle}"
+                            },
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
+                            color = if (isGeminiLiveConnected) StatusReadyEmerald else MaterialTheme.colorScheme.primary
                         )
                     }
 
@@ -686,7 +726,11 @@ fun VeltrixHomeScreen(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = uiState.orbState.statusSubtitle,
+                        text = when {
+                            isLiveConnecting -> androidx.compose.ui.res.stringResource(R.string.live_connecting_status)
+                            isGeminiLiveConnected -> androidx.compose.ui.res.stringResource(R.string.live_listening_status)
+                            else -> uiState.orbState.statusSubtitle
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -745,25 +789,37 @@ fun VeltrixHomeScreen(
                                 .testTag("start_conversation_button"),
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (uiState.isLiveSessionActive)
+                                containerColor = if (uiState.isLiveSessionActive || isLiveConnecting || isGeminiLiveConnected)
                                     StatusErrorCoral else ElectricCyan,
                                 contentColor = MidnightNavy
                             )
                         ) {
-                            Icon(
-                                imageVector = if (uiState.isLiveSessionActive)
-                                    Icons.Default.StopCircle else Icons.Default.GraphicEq,
-                                contentDescription = null
-                            )
+                            if (isLiveConnecting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MidnightNavy
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (uiState.isLiveSessionActive || isGeminiLiveConnected)
+                                        Icons.Default.StopCircle else Icons.Default.GraphicEq,
+                                    contentDescription = null
+                                )
+                            }
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = when {
+                                    isLiveConnecting ->
+                                        androidx.compose.ui.res.stringResource(R.string.live_connecting_status)
+                                    isGeminiLiveConnected ->
+                                        androidx.compose.ui.res.stringResource(R.string.action_end_live_conversation)
                                     uiState.isLiveSessionActive && isSpeaking && userSettings.voiceInterruptionEnabled ->
                                         androidx.compose.ui.res.stringResource(R.string.action_interrupt_voice)
                                     uiState.isLiveSessionActive ->
                                         androidx.compose.ui.res.stringResource(R.string.action_end_voice_session)
                                     else ->
-                                        androidx.compose.ui.res.stringResource(R.string.action_start_voice_conversation)
+                                        androidx.compose.ui.res.stringResource(R.string.action_start_live_conversation)
                                 },
                                 style = MaterialTheme.typography.labelLarge
                             )
@@ -949,11 +1005,164 @@ fun VeltrixHomeScreen(
                             )
                         )
                     }
+
+                    // Dedicated Voice Note Audio Transcription Card (gemini-3.5-transcribe)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (isRecordingForTranscription) StatusErrorCoral.copy(alpha = 0.65f)
+                            else VeltrixViolet.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("audio_transcription_section")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Hearing,
+                                        contentDescription = null,
+                                        tint = if (isRecordingForTranscription) StatusErrorCoral else VeltrixViolet,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = androidx.compose.ui.res.stringResource(R.string.transcribe_card_header),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isRecordingForTranscription) StatusErrorCoral else VeltrixViolet
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = startOrStopTranscribeAction,
+                                    enabled = !isTranscribingAudio,
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("transcribe_record_button")
+                                ) {
+                                    if (isTranscribingAudio) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp,
+                                            color = ElectricCyan
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Transcribing…",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = if (isRecordingForTranscription) Icons.Default.StopCircle else Icons.Default.Mic,
+                                            contentDescription = null,
+                                            tint = if (isRecordingForTranscription) StatusErrorCoral else ElectricCyan,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (isRecordingForTranscription) {
+                                                androidx.compose.ui.res.stringResource(R.string.transcribe_stop_action)
+                                            } else {
+                                                androidx.compose.ui.res.stringResource(R.string.transcribe_record_action)
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isRecordingForTranscription) StatusErrorCoral else ElectricCyan
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (transcriptionErrorMessage != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = transcriptionErrorMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = StatusErrorCoral,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = onDismissTranscriptionError,
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Dismiss transcription error",
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (transcribedAudioText.isNotBlank()) {
+                                Text(
+                                    text = transcribedAudioText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.testTag("transcribed_audio_text")
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onInsertTranscribedText,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("transcribe_use_prompt_button")
+                                    ) {
+                                        Text(
+                                            text = androidx.compose.ui.res.stringResource(R.string.transcribe_use_in_prompt),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                    Button(
+                                        onClick = {
+                                            val textToSend = transcribedAudioText
+                                            onClearTranscribedAudio()
+                                            onSubmitPrompt(textToSend)
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = ElectricCyan,
+                                            contentColor = MidnightNavy
+                                        ),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("transcribe_send_ai_button")
+                                    ) {
+                                        Text(
+                                            text = androidx.compose.ui.res.stringResource(R.string.transcribe_send_to_ai),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // 5. Core Shortcuts Grid (Screen Understanding, Device Info, Architecture, Settings)
+        // 5. Core Shortcuts Grid (CameraX Vision, Device Info, Architecture, Settings)
         item {
             Column(
                 modifier = Modifier
@@ -972,9 +1181,9 @@ fun VeltrixHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     ShortcutFeatureCard(
-                        title = "Screen Understanding",
-                        subtitle = "MediaProjection Consent & Untrusted Text Guard",
-                        icon = Icons.AutoMirrored.Filled.ScreenShare,
+                        title = "CameraX AI Vision",
+                        subtitle = "Live Camera Preview & Gemini Vision Analysis",
+                        icon = Icons.Default.CameraAlt,
                         accentColor = ElectricCyan,
                         onClick = onNavigateToScreenUnderstanding,
                         testTag = "shortcut_screen_understanding",

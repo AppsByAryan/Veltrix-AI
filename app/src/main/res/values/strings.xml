@@ -119,4 +119,34 @@
     <string name="memory_no_matches_title">No Matching Memories</string>
     <string name="memory_no_matches_subtitle">Try clearing your search text or selecting a different category filter.</string>
     <string name="memory_how_it_works_title">How VELTRIX AI Memory Works</string>
+
+    <!-- Gemini Live API & Audio Transcription -->
+    <string name="live_voice_badge">GEMINI LIVE • REAL-TIME</string>
+    <string name="action_start_live_conversation">Start Live Conversation</string>
+    <string name="action_end_live_conversation">End Live Conversation</string>
+    <string name="live_connecting_status">Connecting to Gemini Live…</string>
+    <string name="live_listening_status">Live voice active • Speak naturally or interrupt anytime</string>
+    <string name="live_transcript_user_header">YOU (LIVE TRANSCRIPT)</string>
+    <string name="live_transcript_assistant_header">VELTRIX (GEMINI LIVE)</string>
+    <string name="transcribe_card_header">VOICE NOTE TRANSCRIPTION • GEMINI 3.5</string>
+    <string name="transcribe_record_action">Record &amp; Transcribe</string>
+    <string name="transcribe_stop_action">Stop &amp; Transcribe</string>
+    <string name="transcribe_processing_label">Transcribing audio with Gemini 3.5…</string>
+    <string name="transcribe_use_in_prompt">Use in Prompt</string>
+    <string name="transcribe_send_to_ai">Ask VELTRIX</string>
+
+    <!-- CameraX AI Vision -->
+    <string name="vision_screen_title">CameraX AI Vision</string>
+    <string name="vision_screen_subtitle">Live Camera Preview &amp; Multimodal Gemini Understanding</string>
+    <string name="vision_camera_permission_title">Camera Access Required</string>
+    <string name="vision_camera_permission_body">Grant camera permission to open the live CameraX viewfinder and let VELTRIX analyse objects, documents, homework, or scenes on demand. Frames are only captured when you tap Capture.</string>
+    <string name="vision_grant_camera_action">Enable Camera Preview</string>
+    <string name="vision_capture_analyze_action">Capture &amp; Ask VELTRIX</string>
+    <string name="vision_send_to_live_action">Show Live Voice</string>
+    <string name="vision_switch_camera_desc">Switch between front and rear camera</string>
+    <string name="vision_toggle_flash_desc">Toggle camera flash</string>
+    <string name="vision_prompt_placeholder">Ask about what the camera sees (optional)…</string>
+    <string name="vision_analyzing_label">Analysing captured frame with Gemini Vision…</string>
+    <string name="vision_result_header">VELTRIX VISION ANALYSIS</string>
+    <string name="vision_no_camera_error">No compatible camera hardware was detected on this device.</string>
 </resources>

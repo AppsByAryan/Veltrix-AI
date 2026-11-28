@@ -25,7 +25,9 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -38,11 +40,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.core.diagnostics.VeltrixDiagnostics
 import com.example.core.memory.MemoryRetrievalStatus
 import com.example.core.network.NetworkConnectivityMonitor
 import com.example.data.auth.ActivityAuthHost
@@ -60,16 +64,17 @@ import com.example.ui.conversations.ConversationHistoryViewModel
 import com.example.ui.memory.MemoryViewModel
 import com.example.ui.profile.UserProfileViewModel
 import com.example.ui.screens.ArchitectureOverviewScreen
+import com.example.ui.screens.CameraVisionScreen
 import com.example.ui.screens.ConversationHistoryScreen
 import com.example.ui.screens.DeviceInfoScreen
 import com.example.ui.screens.MemoryManagementScreen
-import com.example.ui.screens.ScreenUnderstandingFoundationScreen
 import com.example.ui.screens.VeltrixAuthScreen
 import com.example.ui.screens.VeltrixHomeScreen
 import com.example.ui.screens.VeltrixOnboardingScreen
 import com.example.ui.screens.VeltrixSettingsScreen
 import com.example.ui.screens.VeltrixSplashScreen
 import com.example.ui.theme.ElectricCyan
+import com.example.ui.vision.CameraVisionViewModel
 
 object VeltrixRoutes {
     const val ROUTE_SPLASH = "splash"
@@ -161,10 +166,16 @@ fun VeltrixAppRoot(
         else -> {
             when (val authState = authUiState.authState) {
                 is AuthState.Authenticated -> {
-                    // Key composition and user-scoped ViewModels by Firebase UID so signing out
-                    // or switching accounts tears down and recreates Firestore listeners cleanly.
-                    key(authState.user.uid) {
-                        val veltrixViewModel: VeltrixViewModel = viewModel(key = authState.user.uid)
+                    // Provide a dedicated UID-scoped ViewModelStoreOwner owned by AuthViewModel:
+                    // survives screen rotation while signed in, and immediately clears all user
+                    // ViewModels (detaching Firestore listeners & releasing voice resources) on
+                    // sign-out or account switch.
+                    val sessionStoreOwner = remember(authState.user.uid) {
+                        authViewModel.getOrCreateSessionStoreOwner(authState.user.uid)
+                    }
+                    CompositionLocalProvider(LocalViewModelStoreOwner provides sessionStoreOwner) {
+                        key(authState.user.uid) {
+                            val veltrixViewModel: VeltrixViewModel = viewModel(key = authState.user.uid)
                         val userProfileViewModel: UserProfileViewModel = viewModel(
                             key = "profile_${authState.user.uid}",
                             factory = UserProfileViewModel.provideFactory(
@@ -196,6 +207,13 @@ fun VeltrixAppRoot(
                                 authenticatedUser = authState.user
                             )
                         )
+                        val cameraVisionViewModel: CameraVisionViewModel = viewModel(
+                            key = "camera_vision_${authState.user.uid}",
+                            factory = CameraVisionViewModel.provideFactory(
+                                context = context.applicationContext,
+                                authenticatedUser = authState.user
+                            )
+                        )
                         VeltrixAuthenticatedWorkspace(
                             authenticatedUser = authState.user,
                             authUiState = authUiState,
@@ -204,6 +222,7 @@ fun VeltrixAppRoot(
                             memoryViewModel = memoryViewModel,
                             aiConversationViewModel = aiConversationViewModel,
                             conversationHistoryViewModel = conversationHistoryViewModel,
+                            cameraVisionViewModel = cameraVisionViewModel,
                             onSwitchAccount = {
                                 activity?.let { authViewModel.switchAccount(ActivityAuthHost(it)) }
                             },
@@ -240,6 +259,7 @@ fun VeltrixAppRoot(
                             onDismissAuthMessages = authViewModel::clearMessages,
                             onReplayOnboarding = { replayingOnboarding = true }
                         )
+                        }
                     }
                 }
 
@@ -269,6 +289,7 @@ private fun VeltrixAuthenticatedWorkspace(
     memoryViewModel: MemoryViewModel,
     aiConversationViewModel: VeltrixAiConversationViewModel,
     conversationHistoryViewModel: ConversationHistoryViewModel,
+    cameraVisionViewModel: CameraVisionViewModel,
     onSwitchAccount: () -> Unit,
     onSignOut: () -> Unit,
     onRequestDeleteAccount: () -> Unit,
@@ -294,6 +315,28 @@ private fun VeltrixAuthenticatedWorkspace(
     val memoryUiState by memoryViewModel.uiState.collectAsStateWithLifecycle()
     val aiUiState by aiConversationViewModel.uiState.collectAsStateWithLifecycle()
     val historyUiState by conversationHistoryViewModel.uiState.collectAsStateWithLifecycle()
+    val visionUiState by cameraVisionViewModel.uiState.collectAsStateWithLifecycle()
+
+    // Automatically recover any Firestore streams that entered an Error state while offline
+    // as soon as real Android connectivity returns.
+    var hadOfflineTransition by remember { mutableStateOf(false) }
+    LaunchedEffect(isOnline) {
+        if (!isOnline) {
+            hadOfflineTransition = true
+        } else if (hadOfflineTransition) {
+            hadOfflineTransition = false
+            val recoveringProfile = profileUiState is UserProfileUiState.Error
+            val recoveringMemory = memoryUiState is MemoryUiState.Error
+            val recoveringHistory = historyUiState is ConversationHistoryUiState.Error
+            VeltrixDiagnostics.logNetwork(
+                event = "reconnect_recovery_check",
+                details = "profileRetry=$recoveringProfile memoryRetry=$recoveringMemory historyRetry=$recoveringHistory"
+            )
+            if (recoveringProfile) userProfileViewModel.ensureProfileSynced()
+            if (recoveringMemory) memoryViewModel.retryInitialization()
+            if (recoveringHistory) conversationHistoryViewModel.retrySync()
+        }
+    }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -410,6 +453,12 @@ private fun VeltrixAuthenticatedWorkspace(
                             historyUiState = historyUiState,
                             isOnline = isOnline,
                             isSpeaking = aiUiState.isSpeaking,
+                            isGeminiLiveConnected = aiUiState.isGeminiLiveConnected,
+                            isLiveConnecting = aiUiState.isLiveConnecting,
+                            isRecordingForTranscription = aiUiState.isRecordingForTranscription,
+                            isTranscribingAudio = aiUiState.isTranscribingAudio,
+                            transcribedAudioText = aiUiState.transcribedAudioText,
+                            transcriptionErrorMessage = aiUiState.transcriptionErrorMessage,
                             streamingResponse = aiUiState.streamingResponse,
                             liveTranscript = aiUiState.liveTranscript,
                             activeMemoryContextCount = aiUiState.activeMemoryContextCount,
@@ -433,6 +482,15 @@ private fun VeltrixAuthenticatedWorkspace(
                                     onConversationRecorded = conversationHistoryViewModel::recordCompletedConversation
                                 )
                             },
+                            onToggleAudioTranscription = { hasMicPermission ->
+                                aiConversationViewModel.toggleAudioTranscriptionRecording(
+                                    hasMicPermission = hasMicPermission,
+                                    language = activeProfile?.resolvedLanguage ?: userSettings.language
+                                )
+                            },
+                            onInsertTranscribedText = aiConversationViewModel::insertTranscribedTextIntoPrompt,
+                            onClearTranscribedAudio = aiConversationViewModel::clearTranscribedAudio,
+                            onDismissTranscriptionError = aiConversationViewModel::dismissTranscriptionError,
                             onToggleMute = aiConversationViewModel::toggleMute,
                             onTextInputChanged = aiConversationViewModel::onTextInputChanged,
                             onSubmitPrompt = { promptOverride ->
@@ -529,8 +587,55 @@ private fun VeltrixAuthenticatedWorkspace(
                     }
 
                     composable(VeltrixRoutes.ROUTE_SCREEN_UNDERSTANDING) {
-                        ScreenUnderstandingFoundationScreen(
+                        val activeProfile = (profileUiState as? UserProfileUiState.Ready)?.profile
+                        val readyMemory = memoryUiState as? MemoryUiState.Ready
+                        val effectiveMemoryEnabled = readyMemory?.memoryEnabled
+                            ?: activeProfile?.memoryEnabled
+                            ?: true
+
+                        CameraVisionScreen(
+                            visionUiState = visionUiState,
                             snapshot = uiState.deviceSnapshot,
+                            isOnline = isOnline,
+                            isGeminiLiveConnected = aiUiState.isGeminiLiveConnected,
+                            onVisionPromptChanged = cameraVisionViewModel::onVisionPromptChanged,
+                            onToggleCameraLens = cameraVisionViewModel::toggleCameraLens,
+                            onToggleFlash = cameraVisionViewModel::toggleFlash,
+                            onCameraHardwareUpdated = cameraVisionViewModel::updateCameraHardwareState,
+                            onCapturedForVisionAnalysis = { bitmap, promptOverride ->
+                                cameraVisionViewModel.analyzeCapturedBitmap(
+                                    bitmap = bitmap,
+                                    promptOverride = promptOverride,
+                                    userProfile = activeProfile,
+                                    settings = userSettings,
+                                    deviceSnapshot = uiState.deviceSnapshot,
+                                    cachedMemories = readyMemory?.memories,
+                                    memoryEnabled = effectiveMemoryEnabled,
+                                    onConversationRecorded = conversationHistoryViewModel::recordCompletedConversation
+                                )
+                            },
+                            onSendSnapshotToLiveVoice = { jpegBytes ->
+                                aiConversationViewModel.sendLiveCameraFrame(
+                                    jpegBytes = jpegBytes,
+                                    promptHint = visionUiState.visionPrompt.takeIf { it.isNotBlank() }
+                                ) { result ->
+                                    result
+                                        .onSuccess {
+                                            cameraVisionViewModel.reportStatusNotice(
+                                                "Camera snapshot sent to your active Gemini Live voice session."
+                                            )
+                                        }
+                                        .onFailure { err ->
+                                            cameraVisionViewModel.reportAnalysisError(
+                                                err.localizedMessage ?: "Failed to share camera frame with Gemini Live."
+                                            )
+                                        }
+                                }
+                            },
+                            onCaptureError = cameraVisionViewModel::reportAnalysisError,
+                            onDismissError = cameraVisionViewModel::dismissError,
+                            onDismissStatus = cameraVisionViewModel::dismissStatus,
+                            onClearAnalysis = cameraVisionViewModel::clearAnalysis,
                             onBack = {
                                 if (!navController.popBackStack()) {
                                     navigateTopLevel(VeltrixRoutes.ROUTE_HOME)

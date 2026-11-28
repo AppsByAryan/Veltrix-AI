@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.core.diagnostics.VeltrixDiagnostics
 import com.example.core.firebase.extractFirestoreException
 import com.example.core.firebase.friendlyFirestoreErrorMessage
 import com.example.data.user.FirestoreUserRepository
@@ -74,6 +75,12 @@ class UserProfileViewModel(
                         if (error is CancellationException && firestoreError == null) {
                             throw error
                         }
+                        VeltrixDiagnostics.logFirestore(
+                            event = "profile_stream_failed",
+                            uid = authenticatedUser.uid,
+                            details = "code=${firestoreError?.code?.name ?: error.javaClass.simpleName}",
+                            isError = true
+                        )
                         emit(
                             ProfileSnapshotStream.Failed(
                                 friendlyFirestoreErrorMessage(
@@ -131,6 +138,10 @@ class UserProfileViewModel(
 
     fun ensureProfileSynced() {
         if (snapshotStream.value is ProfileSnapshotStream.Failed) {
+            VeltrixDiagnostics.logFirestore(
+                event = "profile_stream_retry",
+                uid = authenticatedUser.uid
+            )
             streamRestartTrigger.update { it + 1 }
         }
         viewModelScope.launch {

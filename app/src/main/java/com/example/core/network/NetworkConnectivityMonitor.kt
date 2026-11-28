@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.util.Log
+import com.example.core.diagnostics.VeltrixDiagnostics
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,36 +26,57 @@ class NetworkConnectivityMonitor(context: Context) {
 
     private var registered = false
 
+    private fun updateOnlineState(next: Boolean, source: String) {
+        val prev = _isOnline.value
+        _isOnline.value = next
+        if (prev != next) {
+            VeltrixDiagnostics.logNetwork(
+                event = if (next) "network_online" else "network_offline",
+                details = "source=$source",
+                isError = !next
+            )
+        }
+    }
+
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            _isOnline.value = checkCurrentlyOnline()
+            updateOnlineState(checkCurrentlyOnline(), "onAvailable")
         }
 
         override fun onLost(network: Network) {
-            _isOnline.value = checkCurrentlyOnline()
+            updateOnlineState(checkCurrentlyOnline(), "onLost")
         }
 
         override fun onCapabilitiesChanged(
             network: Network,
             networkCapabilities: NetworkCapabilities
         ) {
-            _isOnline.value = hasUsableInternet(networkCapabilities)
+            updateOnlineState(hasUsableInternet(networkCapabilities), "onCapabilitiesChanged")
         }
 
         override fun onUnavailable() {
-            _isOnline.value = false
+            updateOnlineState(false, "onUnavailable")
         }
     }
 
     fun start() {
         val cm = connectivityManager ?: return
         if (registered) return
-        _isOnline.value = checkCurrentlyOnline()
+        val current = checkCurrentlyOnline()
+        _isOnline.value = current
+        VeltrixDiagnostics.logNetwork(
+            event = "monitor_started",
+            details = "online=$current"
+        )
         runCatching {
             cm.registerDefaultNetworkCallback(networkCallback)
             registered = true
         }.onFailure { err ->
-            Log.w(TAG, "Unable to register default network callback: ${err.message}")
+            VeltrixDiagnostics.logNetwork(
+                event = "monitor_register_failed",
+                details = "${err.javaClass.simpleName}: ${err.message}",
+                isError = true
+            )
         }
     }
 
@@ -65,7 +86,11 @@ class NetworkConnectivityMonitor(context: Context) {
         runCatching {
             cm.unregisterNetworkCallback(networkCallback)
         }.onFailure { err ->
-            Log.w(TAG, "Unable to unregister default network callback: ${err.message}")
+            VeltrixDiagnostics.logNetwork(
+                event = "monitor_unregister_failed",
+                details = "${err.javaClass.simpleName}: ${err.message}",
+                isError = true
+            )
         }
         registered = false
     }

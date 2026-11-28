@@ -11,6 +11,7 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
+import com.example.core.diagnostics.VeltrixDiagnostics
 import com.example.domain.model.AuthActionResult
 import com.example.domain.model.AuthenticatedUser
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
@@ -107,17 +108,24 @@ class FirebaseAuthRepository(
             val authResult = auth
                 .signInWithCredential(GoogleAuthProvider.getCredential(idToken, null))
                 .await()
-            AuthActionResult.Success(authResult.user?.toAuthenticatedUser())
+            val signedIn = authResult.user?.toAuthenticatedUser()
+            VeltrixDiagnostics.logAuth(event = "silent_signin_succeeded", uid = signedIn?.uid)
+            AuthActionResult.Success(signedIn)
         } catch (e: CancellationException) {
             throw e
         } catch (_: NoCredentialException) {
             // Expected on clean devices or after sign-out; user will tap "Sign in with Google".
+            VeltrixDiagnostics.logAuth(event = "silent_signin_no_cached_credential")
             AuthActionResult.Cancelled
         } catch (e: GetCredentialCancellationException) {
-            Log.w(TAG, "Silent Google Sign-In cancelled: ${e.message}", e)
+            VeltrixDiagnostics.logAuth(event = "silent_signin_cancelled", details = e.javaClass.simpleName)
             AuthActionResult.Cancelled
         } catch (e: Exception) {
-            Log.w(TAG, "Silent Google Sign-In unavailable: ${e.message}")
+            VeltrixDiagnostics.logAuth(
+                event = "silent_signin_unavailable",
+                details = "${e.javaClass.simpleName}: ${e.message}",
+                isError = true
+            )
             AuthActionResult.Cancelled
         }
     }
@@ -290,6 +298,7 @@ class FirebaseAuthRepository(
             .build()
 
         return try {
+            VeltrixDiagnostics.logAuth(event = "google_signin_prompt_launched")
             val result = credentialManager.getCredential(activity, request)
             val idToken = extractGoogleIdToken(result.credential)
                 ?: return AuthActionResult.Failure("Unexpected credential type received from Google.")
@@ -297,22 +306,36 @@ class FirebaseAuthRepository(
             val authResult = auth
                 .signInWithCredential(GoogleAuthProvider.getCredential(idToken, null))
                 .await()
-            AuthActionResult.Success(authResult.user?.toAuthenticatedUser())
+            val signedIn = authResult.user?.toAuthenticatedUser()
+            VeltrixDiagnostics.logAuth(event = "google_signin_succeeded", uid = signedIn?.uid)
+            AuthActionResult.Success(signedIn)
         } catch (e: CancellationException) {
             throw e
         } catch (e: GetCredentialCancellationException) {
-            Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+            VeltrixDiagnostics.logAuth(event = "google_signin_cancelled", details = e.javaClass.simpleName)
             AuthActionResult.Cancelled
         } catch (e: GoogleIdTokenParsingException) {
-            Log.e(TAG, "Failed to parse Google ID token", e)
+            VeltrixDiagnostics.logAuth(
+                event = "google_signin_token_parse_error",
+                details = e.javaClass.simpleName,
+                isError = true
+            )
             AuthActionResult.Failure("Could not verify Google account credentials. Please try again.")
         } catch (e: GetCredentialException) {
-            Log.e(TAG, "Credential Manager error during Google Sign-In", e)
+            VeltrixDiagnostics.logAuth(
+                event = "google_signin_credential_error",
+                details = "${e.type}: ${e.message}",
+                isError = true
+            )
             AuthActionResult.Failure(
                 e.localizedMessage ?: "Google Sign-In could not be completed on this device."
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Firebase Google Sign-In failed", e)
+            VeltrixDiagnostics.logAuth(
+                event = "google_signin_firebase_error",
+                details = "${e.javaClass.simpleName}: ${e.message}",
+                isError = true
+            )
             AuthActionResult.Failure(
                 e.localizedMessage ?: "Authentication failed. Please check your connection and retry."
             )

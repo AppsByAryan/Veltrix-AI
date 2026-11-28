@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.core.diagnostics.VeltrixDiagnostics
 import com.example.core.firebase.extractFirestoreException
 import com.example.core.firebase.friendlyFirestoreErrorMessage
 import com.example.core.memory.MemoryManager
@@ -117,6 +118,12 @@ class MemoryViewModel(
                         if (error is CancellationException && firestoreError == null) {
                             throw error
                         }
+                        VeltrixDiagnostics.logFirestore(
+                            event = "memory_list_stream_failed",
+                            uid = authenticatedUser.uid,
+                            details = "code=${firestoreError?.code?.name ?: error.javaClass.simpleName}",
+                            isError = true
+                        )
                         emit(
                             MemoryListStream.Failed(
                                 friendlyFirestoreErrorMessage(
@@ -189,6 +196,10 @@ class MemoryViewModel(
             latestProfile == null
 
         if (needsStreamRestart) {
+            VeltrixDiagnostics.logFirestore(
+                event = "memory_streams_retry",
+                uid = authenticatedUser.uid
+            )
             hasTriggeredAutoInit = false
             streamRestartTrigger.update { it + 1 }
             return
@@ -205,6 +216,11 @@ class MemoryViewModel(
         localStatus.update { it.copy(isWorking = true, initError = null, errorMessage = null) }
         memoryManager.initializeMemoryProfileForUser(authenticatedUser, profile).fold(
             onSuccess = { report ->
+                VeltrixDiagnostics.logFirestore(
+                    event = "memory_auto_init_succeeded",
+                    uid = authenticatedUser.uid,
+                    details = "newlyInitialized=${report.newlyInitialized}"
+                )
                 localStatus.update {
                     it.copy(
                         isWorking = false,
@@ -219,6 +235,12 @@ class MemoryViewModel(
             },
             onFailure = { error ->
                 hasTriggeredAutoInit = false
+                VeltrixDiagnostics.logFirestore(
+                    event = "memory_auto_init_failed",
+                    uid = authenticatedUser.uid,
+                    details = "type=${error.javaClass.simpleName}",
+                    isError = true
+                )
                 val msg = friendlyFirestoreErrorMessage(
                     error,
                     fallback = "Could not initialise your personal AI memory profile."
