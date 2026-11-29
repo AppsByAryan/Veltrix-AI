@@ -26,8 +26,10 @@ data class SupabaseConfig(
         get() = normalizedUrl.startsWith("https://") &&
             normalizedUrl.length > "https://".length &&
             !normalizedUrl.contains("your-project-ref", ignoreCase = true) &&
+            !normalizedUrl.contains("your_project_ref", ignoreCase = true) &&
             normalizedAnonKey.isNotBlank() &&
-            !normalizedAnonKey.contains("your-supabase", ignoreCase = true)
+            !normalizedAnonKey.contains("your-supabase", ignoreCase = true) &&
+            !normalizedAnonKey.contains("your_supabase", ignoreCase = true)
 
     val restBaseUrl: String
         get() = "$normalizedUrl/rest/v1"

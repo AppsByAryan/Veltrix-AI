@@ -33,9 +33,10 @@ class EmailOtpUiRobolectricTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun `EmailAuthScreen renders VELTRIX branding, email input, Send OTP button, and removes Google Sign-In button`() {
+    fun `EmailAuthScreen renders VELTRIX branding, email input, Send OTP button, and Supabase Google OAuth without legacy Firebase button`() {
         var typedEmail = ""
         var sendClicks = 0
+        var googleOAuthClicks = 0
 
         composeTestRule.setContent {
             VeltrixTheme(darkTheme = true) {
@@ -46,6 +47,7 @@ class EmailOtpUiRobolectricTest {
                     ),
                     onEmailChanged = { typedEmail = it },
                     onSendOtp = { sendClicks++ },
+                    onContinueWithGoogle = { googleOAuthClicks++ },
                     onDismissMessages = {}
                 )
             }
@@ -55,7 +57,7 @@ class EmailOtpUiRobolectricTest {
         composeTestRule.onNodeWithText("Welcome to VELTRIX").assertIsDisplayed()
         composeTestRule.onNodeWithText("Your intelligence, securely connected.").assertIsDisplayed()
 
-        // Primary login interface must NOT contain any legacy OAuth button
+        // Legacy Firebase Google Sign-In button must NOT exist
         composeTestRule.onNodeWithTag("google_sign_in_button").assertDoesNotExist()
         composeTestRule.onNodeWithText("Sign in with Google").assertDoesNotExist()
 
@@ -68,9 +70,58 @@ class EmailOtpUiRobolectricTest {
             .assertIsEnabled()
             .performClick()
 
+        composeTestRule.onNodeWithTag("supabase_google_oauth_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+
         composeTestRule.waitForIdle()
         assertEquals(1, sendClicks)
+        assertEquals(1, googleOAuthClicks)
         assertEquals("", typedEmail)
+    }
+
+    @Test
+    fun `EmailAuthScreen renders Password Sign-In, Registration, and Password Reset modes`() {
+        var signInClicks = 0
+        var forgotClicks = 0
+
+        composeTestRule.setContent {
+            VeltrixTheme(darkTheme = true) {
+                EmailAuthScreen(
+                    uiState = EmailAuthUiState(
+                        authMode = com.example.domain.model.EmailAuthMode.PASSWORD_SIGN_IN,
+                        email = "aryan@veltrix.ai",
+                        password = "StrongPassword123!"
+                    ),
+                    onEmailChanged = {},
+                    onSendOtp = {},
+                    onSelectAuthMode = {
+                        if (it == com.example.domain.model.EmailAuthMode.PASSWORD_RESET) forgotClicks++
+                    },
+                    onSignInWithPassword = { signInClicks++ },
+                    onDismissMessages = {}
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("password_auth_input")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithTag("password_sign_in_button")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        composeTestRule.onNodeWithTag("forgot_password_button")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+
+        composeTestRule.waitForIdle()
+        assertEquals(1, signInClicks)
+        assertEquals(1, forgotClicks)
     }
 
     @Test

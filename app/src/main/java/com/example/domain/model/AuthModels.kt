@@ -39,8 +39,10 @@ data class AuthenticatedUser(
         get() = providerId == "email_otp"
 
     val authProviderLabel: String
-        get() = when (providerId) {
+        get() = when (providerId.lowercase()) {
             "email_otp" -> "Email OTP"
+            "email_password", "email" -> "Email & Password"
+            "google" -> "Google (Supabase OAuth)"
             else -> "Supabase Account"
         }
 }
@@ -60,6 +62,13 @@ sealed interface AuthActionResult {
 enum class EmailAuthStep {
     EMAIL_ENTRY,
     OTP_VERIFICATION
+}
+
+enum class EmailAuthMode {
+    EMAIL_OTP,
+    PASSWORD_SIGN_IN,
+    PASSWORD_REGISTER,
+    PASSWORD_RESET
 }
 
 enum class EmailOtpErrorReason {
@@ -106,4 +115,23 @@ sealed interface EmailOtpVerifyResult {
         val remainingAttempts: Int? = null,
         val retryAfterSeconds: Int? = null
     ) : EmailOtpVerifyResult
+}
+
+sealed interface PasswordAuthResult {
+    data class Authenticated(
+        val user: AuthenticatedUser,
+        val isNewUser: Boolean
+    ) : PasswordAuthResult
+
+    data class ConfirmationRequired(
+        val email: String,
+        val message: String
+    ) : PasswordAuthResult
+
+    data class Failure(val message: String) : PasswordAuthResult
+}
+
+sealed interface PasswordResetResult {
+    data class Sent(val message: String) : PasswordResetResult
+    data class Failure(val message: String) : PasswordResetResult
 }

@@ -44,9 +44,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import android.content.Intent
+import android.net.Uri
 import com.example.core.diagnostics.VeltrixDiagnostics
 import com.example.core.memory.MemoryRetrievalStatus
 import com.example.core.network.NetworkConnectivityMonitor
+import com.example.core.supabase.SupabaseAuthCallbackBus
 import com.example.domain.model.AuthState
 import com.example.domain.model.AuthenticatedUser
 import com.example.domain.model.ConversationHistoryUiState
@@ -157,6 +160,31 @@ fun VeltrixAppRoot(
     )
     val authUiState by authViewModel.uiState.collectAsStateWithLifecycle()
     val emailAuthUiState by resolvedEmailAuthViewModel.uiState.collectAsStateWithLifecycle()
+
+    // Receive validated `veltrix://auth-callback` OAuth PKCE & recovery redirects from MainActivity
+    LaunchedEffect(resolvedEmailAuthViewModel) {
+        SupabaseAuthCallbackBus.callbackUris.collect { callbackUri ->
+            resolvedEmailAuthViewModel.handleOAuthCallbackUri(callbackUri)
+        }
+    }
+
+    // Launch browser for Supabase Google OAuth PKCE when prepared
+    LaunchedEffect(emailAuthUiState.pendingOAuthLaunchUrl) {
+        val url = emailAuthUiState.pendingOAuthLaunchUrl ?: return@LaunchedEffect
+        resolvedEmailAuthViewModel.consumeOAuthLaunchUrl()
+        runCatching {
+            val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(browserIntent)
+        }.onFailure { err ->
+            VeltrixDiagnostics.logAuth(
+                event = "supabase_oauth_browser_launch_failed",
+                details = err.javaClass.simpleName,
+                isError = true
+            )
+        }
+    }
 
     var splashCompleted by rememberSaveable { mutableStateOf(!startOnSplash) }
     var replayingOnboarding by rememberSaveable { mutableStateOf(false) }
@@ -274,6 +302,14 @@ fun VeltrixAppRoot(
                                 globalAuthInfo = authUiState.infoMessage,
                                 onEmailChanged = resolvedEmailAuthViewModel::onEmailChanged,
                                 onSendOtp = resolvedEmailAuthViewModel::sendOtp,
+                                onSelectAuthMode = resolvedEmailAuthViewModel::selectAuthMode,
+                                onFullNameChanged = resolvedEmailAuthViewModel::onFullNameChanged,
+                                onPasswordChanged = resolvedEmailAuthViewModel::onPasswordChanged,
+                                onConfirmPasswordChanged = resolvedEmailAuthViewModel::onConfirmPasswordChanged,
+                                onSignInWithPassword = resolvedEmailAuthViewModel::signInWithPassword,
+                                onRegisterWithPassword = resolvedEmailAuthViewModel::registerWithPassword,
+                                onSendPasswordReset = resolvedEmailAuthViewModel::sendPasswordReset,
+                                onContinueWithGoogle = resolvedEmailAuthViewModel::startGoogleOAuth,
                                 onDismissMessages = {
                                     resolvedEmailAuthViewModel.dismissMessages()
                                     authViewModel.clearMessages()

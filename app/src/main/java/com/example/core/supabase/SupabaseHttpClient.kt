@@ -292,6 +292,153 @@ class SupabaseHttpClient(
         }
     }.flowOn(Dispatchers.IO)
 
+    /**
+     * Registers a new Supabase Auth user with email and password (`POST /auth/v1/signup`).
+     */
+    suspend fun authSignUpWithPassword(
+        email: String,
+        password: String,
+        displayName: String? = null
+    ): JSONObject = withContext(Dispatchers.IO) {
+        requireConfigured()
+        val payload = JSONObject()
+            .put("email", email)
+            .put("password", password)
+        if (!displayName.isNullOrBlank()) {
+            payload.put("data", JSONObject().put("full_name", displayName.trim()))
+        }
+        val req = Request.Builder()
+            .url("${config.authBaseUrl}/signup")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .header("apikey", config.anonKey)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .build()
+
+        okHttpClient.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw parseApiException(resp.code, raw, "Unable to create account right now.")
+            }
+            if (raw.isBlank()) JSONObject() else JSONObject(raw)
+        }
+    }
+
+    /**
+     * Authenticates an existing Supabase Auth user with email and password
+     * (`POST /auth/v1/token?grant_type=password`).
+     */
+    suspend fun authSignInWithPassword(
+        email: String,
+        password: String
+    ): JSONObject = withContext(Dispatchers.IO) {
+        requireConfigured()
+        val url = "${config.authBaseUrl}/token".toHttpUrl().newBuilder()
+            .addQueryParameter("grant_type", "password")
+            .build()
+        val payload = JSONObject()
+            .put("email", email)
+            .put("password", password)
+        val req = Request.Builder()
+            .url(url)
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .header("apikey", config.anonKey)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .build()
+
+        okHttpClient.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw parseApiException(resp.code, raw, "Invalid email or password.")
+            }
+            if (raw.isBlank()) JSONObject() else JSONObject(raw)
+        }
+    }
+
+    /**
+     * Sends a password reset email via Supabase Auth (`POST /auth/v1/recover`).
+     */
+    suspend fun authResetPasswordForEmail(
+        email: String,
+        redirectTo: String = SupabaseAuthOAuthHelper.REDIRECT_URI
+    ) = withContext(Dispatchers.IO) {
+        requireConfigured()
+        val url = "${config.authBaseUrl}/recover".toHttpUrl().newBuilder()
+            .addQueryParameter("redirect_to", redirectTo)
+            .build()
+        val payload = JSONObject().put("email", email)
+        val req = Request.Builder()
+            .url(url)
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .header("apikey", config.anonKey)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .build()
+
+        okHttpClient.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw parseApiException(resp.code, raw, "Unable to send password reset email.")
+            }
+        }
+    }
+
+    /**
+     * Exchanges an OAuth PKCE authorization code and verifier for a verified Supabase Auth session
+     * (`POST /auth/v1/token?grant_type=pkce`).
+     */
+    suspend fun authExchangePkceCode(
+        authCode: String,
+        codeVerifier: String
+    ): JSONObject = withContext(Dispatchers.IO) {
+        requireConfigured()
+        val url = "${config.authBaseUrl}/token".toHttpUrl().newBuilder()
+            .addQueryParameter("grant_type", "pkce")
+            .build()
+        val payload = JSONObject()
+            .put("auth_code", authCode)
+            .put("code_verifier", codeVerifier)
+        val req = Request.Builder()
+            .url(url)
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .header("apikey", config.anonKey)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .build()
+
+        okHttpClient.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw parseApiException(resp.code, raw, "Google sign-in could not be completed.")
+            }
+            if (raw.isBlank()) JSONObject() else JSONObject(raw)
+        }
+    }
+
+    /**
+     * Verifies a Supabase access token server-side and returns the authoritative user record
+     * (`GET /auth/v1/user`).
+     */
+    suspend fun authGetCurrentUser(accessToken: String): JSONObject = withContext(Dispatchers.IO) {
+        requireConfigured()
+        val req = Request.Builder()
+            .url("${config.authBaseUrl}/user")
+            .get()
+            .header("apikey", config.anonKey)
+            .header("Authorization", "Bearer $accessToken")
+            .header("Accept", "application/json")
+            .build()
+
+        okHttpClient.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw parseApiException(resp.code, raw, "Unable to verify session token.")
+            }
+            if (raw.isBlank()) JSONObject() else JSONObject(raw)
+        }
+    }
+
     suspend fun signOutRemote() {
         val current = sessionStore.currentSession ?: return
         if (!config.isConfigured) return
@@ -329,12 +476,14 @@ class SupabaseHttpClient(
         val json = runCatching { JSONObject(rawBody) }.getOrNull()
         val reason = json?.optString("reason")
             ?.takeIf { it.isNotBlank() }
+            ?: json?.optString("error_code")?.takeIf { it.isNotBlank() }
             ?: json?.optString("code")?.takeIf { it.isNotBlank() }
             ?: "HTTP_$statusCode"
-        val message = json?.optString("error")
+        val message = json?.optString("error_description")
             ?.takeIf { it.isNotBlank() }
-            ?: json?.optString("message")?.takeIf { it.isNotBlank() }
             ?: json?.optString("msg")?.takeIf { it.isNotBlank() }
+            ?: json?.optString("message")?.takeIf { it.isNotBlank() }
+            ?: json?.optString("error")?.takeIf { it.isNotBlank() }
             ?: fallback
         val retryAfter = if (json?.has("retryAfterSeconds") == true) {
             json.optInt("retryAfterSeconds")

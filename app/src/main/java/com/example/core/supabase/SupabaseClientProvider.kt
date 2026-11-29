@@ -10,7 +10,9 @@ import com.example.data.conversations.SupabaseConversationRepository
 import com.example.data.memory.MemoryRepository
 import com.example.data.memory.SupabaseMemoryRepository
 import com.example.data.preferences.SupabaseSettingsRepository
+import com.example.data.user.SupabaseUserAppDataRepository
 import com.example.data.user.SupabaseUserRepository
+import com.example.data.user.UserAppDataRepository
 import com.example.data.user.UserRepository
 
 /**
@@ -44,10 +46,12 @@ class SupabaseAppContainer(context: Context) {
     val httpClient: SupabaseHttpClient = SupabaseHttpClient(config, sessionStore)
 
     private val supabaseUserRepository = SupabaseUserRepository(httpClient)
+    private val supabaseUserAppDataRepository = SupabaseUserAppDataRepository(httpClient)
     private val supabaseMemoryRepository = SupabaseMemoryRepository(httpClient)
     private val supabaseConversationRepository = SupabaseConversationRepository(httpClient)
 
     val userRepository: UserRepository = supabaseUserRepository
+    val userAppDataRepository: UserAppDataRepository = supabaseUserAppDataRepository
     val memoryRepository: MemoryRepository = supabaseMemoryRepository
     val conversationRepository: ConversationRepository = supabaseConversationRepository
     val settingsRepository: SupabaseSettingsRepository = SupabaseSettingsRepository(httpClient)
@@ -64,6 +68,7 @@ class SupabaseAppContainer(context: Context) {
 
     fun clearAccountCaches() {
         supabaseUserRepository.clearCache()
+        supabaseUserAppDataRepository.clearCache()
         supabaseMemoryRepository.clearCache()
         supabaseConversationRepository.clearCache()
     }

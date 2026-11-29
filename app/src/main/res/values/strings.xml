@@ -52,6 +52,22 @@
     <string name="otp_change_email">Change email</string>
     <string name="otp_expiry_hint">Code expires in 5 minutes and can only be used once.</string>
 
+    <!-- Stage 2: Supabase Email/Password, Password Reset & Google OAuth -->
+    <string name="auth_mode_otp_label">Email OTP</string>
+    <string name="auth_mode_password_label">Password</string>
+    <string name="auth_mode_register_label">Register</string>
+    <string name="auth_full_name_label">Full name (optional)</string>
+    <string name="auth_password_label">Password</string>
+    <string name="auth_confirm_password_label">Confirm password</string>
+    <string name="auth_password_sign_in_button">Sign In</string>
+    <string name="auth_password_register_button">Create Account</string>
+    <string name="auth_forgot_password">Forgot password?</string>
+    <string name="auth_reset_password_button">Send Reset Link</string>
+    <string name="auth_back_to_sign_in">Back to Password Sign In</string>
+    <string name="auth_continue_with_google">Continue with Google</string>
+    <string name="auth_launching_google">Opening Google sign-in…</string>
+    <string name="auth_or_divider">OR CONTINUE WITH</string>
+
     <!-- Account Management -->
     <string name="auth_title">Sign in to VELTRIX</string>
     <string name="auth_subtitle">Sign in passwordlessly with Email OTP for secure Supabase identity, cross-device sync, and personalised AI memory.</string>

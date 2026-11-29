@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -13,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.core.supabase.SupabaseAuthCallbackBus
 import com.example.data.preferences.VeltrixPreferencesRepository
 import com.example.domain.model.ThemePreference
 import com.example.domain.model.VeltrixUserSettings
@@ -24,6 +26,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SupabaseAuthCallbackBus.emitIfAuthCallback(intent?.dataString)
 
         enableEdgeToEdge()
         setContent {
@@ -73,5 +76,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        SupabaseAuthCallbackBus.emitIfAuthCallback(intent.dataString)
     }
 }

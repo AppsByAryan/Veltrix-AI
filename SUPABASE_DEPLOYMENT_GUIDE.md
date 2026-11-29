@@ -1,6 +1,6 @@
-# VELTRIX — Supabase & Direct Gemini Deployment Guide
+# VELTRIX — Supabase & Direct Gemini Deployment Guide (Stage 2)
 
-This guide covers deploying the VELTRIX backend on **Supabase** (PostgreSQL + Row Level Security + Edge Functions + Email OTP) and **Direct Gemini API** (proxied server-side via Supabase Edge Functions so zero private API keys ship in the Android APK).
+This guide covers deploying the VELTRIX backend on the **Veltrix** Supabase project (`https://vkgqznryahkwoylzbtvw.supabase.co`) with **zero Firebase dependencies** remaining anywhere in the Android app.
 
 ---
 
@@ -8,36 +8,43 @@ This guide covers deploying the VELTRIX backend on **Supabase** (PostgreSQL + Ro
 
 | Layer | Implementation | Security Boundary |
 |---|---|---|
-| **Authentication** | Passwordless 6-digit Email OTP (`send-email-otp`, `verify-email-otp`) | Salted PBKDF2-SHA256 OTP hashes in `private_auth` schema (`service_role` only); 5-minute TTL; 60-second resend cooldown; 5 max attempts; single-use invalidation; real Supabase Auth JWT session minting |
-| **Database** | Supabase PostgreSQL (`public.profiles`, `public.user_settings`, `public.ai_memories`, `public.conversations`) | `ENABLE` + `FORCE ROW LEVEL SECURITY` on every table; strict `auth.uid() = id / user_id` policies |
+| **Authentication** | Supabase Auth: Passwordless Email OTP (`send-email-otp`, `verify-email-otp`), Email/Password Registration & Login (`/auth/v1/signup`, `/auth/v1/token?grant_type=password`), Password Reset (`/auth/v1/recover`), Google OAuth PKCE (`/auth/v1/authorize?provider=google` -> `veltrix://auth-callback` -> `/auth/v1/token?grant_type=pkce`), Auto Token Refresh & Logout | RFC 7636 S256 PKCE single-use verifiers; salted PBKDF2-SHA256 OTP hashes in `private_auth` (`service_role` only); zero client secrets in APK |
+| **Database** | Supabase PostgreSQL (`public.profiles`, `public.user_settings`, `public.user_app_data`, `public.ai_memories`, `public.conversations`) | `ENABLE` + `FORCE ROW LEVEL SECURITY` on every table; `REVOKE ALL FROM anon, public`; strict `auth.uid() = id / user_id` policies; `user_id` immutability triggers; `auth.users` signup bootstrap trigger |
 | **Account Deletion** | `delete-user-account` Edge Function | Verifies caller JWT (`auth.getUser()`), cascades deletion across `auth.users` and all user tables |
-| **Gemini AI & Vision & Audio** | `gemini-proxy` Edge Function | Holds `GEMINI_API_KEY` exclusively server-side; authenticates caller JWT before proxying streaming chat, audio transcription, vision analysis, and structured memory extraction |
-| **Gemini Live Voice** | `gemini-live-token` Edge Function | Authenticates caller JWT and mints a short-lived, single-use ephemeral token for direct WebSocket full-duplex audio (`BidiGenerateContentConstrained`) |
-| **Android Client** | Public `SUPABASE_URL` and `SUPABASE_ANON_KEY` only via AI Studio Secrets -> `BuildConfig` | Zero private keys (`GEMINI_API_KEY`, `EMAIL_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`) in APK or source |
+| **Gemini AI, Vision & Audio** | `gemini-proxy` Edge Function | Holds `GEMINI_API_KEY` exclusively server-side; authenticates caller JWT before proxying streaming chat, audio transcription, vision analysis, and structured memory extraction |
+| **Gemini Live Voice** | `gemini-live-token` Edge Function | Authenticates caller JWT and mints a short-lived, single-use ephemeral token for direct WebSocket full-duplex audio |
+| **Android Client** | Public `SUPABASE_URL` and `SUPABASE_ANON_KEY` (publishable key) via AI Studio Secrets -> `BuildConfig` | Zero private keys (`SUPABASE_SERVICE_ROLE_KEY`, `EMAIL_API_KEY`, `GEMINI_API_KEY`) in APK or source |
 
 ---
 
-## 2. Prerequisites
+## 2. Apply Database Migrations (`001` & `002`)
 
-1. A [Supabase](https://supabase.com/) project.
-2. [Supabase CLI](https://supabase.com/docs/guides/cli) installed and logged in (`supabase login`).
-3. A transactional email provider account (**Resend**, **Postmark**, or **SendGrid**) with a verified sender domain/address for OTP delivery.
-4. A **Google AI Studio / Gemini API key** (stored ONLY in Supabase Edge Function secrets, never in the Android app).
-
----
-
-## 3. Apply the Database Schema & RLS Policies
-
-Link your local workspace to your Supabase project and push the migration (`supabase/migrations/001_veltrix_schema.sql`):
+Link your workspace to the **Veltrix** Supabase project (`vkgqznryahkwoylzbtvw`) and push both migrations:
 
 ```bash
-supabase link --project-ref <YOUR_PROJECT_REF>
+supabase link --project-ref vkgqznryahkwoylzbtvw
 supabase db push
 ```
 
-Verify in the Supabase Dashboard (**Database -> Tables & Policies**) that:
-- `public.profiles`, `public.user_settings`, `public.ai_memories`, and `public.conversations` exist with **Row Level Security enabled and forced**.
-- `private_auth.email_otp_challenges` and `private_auth.email_otp_rate_limits` are not exposed to `anon` or `authenticated` roles.
+Verify in **Supabase Dashboard -> Database -> Tables & Policies**:
+- `public.profiles`, `public.user_settings`, `public.user_app_data`, `public.ai_memories`, and `public.conversations` exist with **Row Level Security enabled and forced** and zero `anon` privileges.
+- `auth.users` has trigger `on_auth_user_created_veltrix` to auto-initialize `public.profiles` and `public.user_settings`.
+- `private_auth.otp_challenges` and `private_auth.otp_rate_limits` are inaccessible to `anon` and `authenticated`.
+
+---
+
+## 3. Configure Supabase Authentication Dashboard (Required Manual Steps)
+
+In **Supabase Dashboard (`vkgqznryahkwoylzbtvw`) -> Authentication**:
+
+1. **URL Configuration -> Redirect URLs**:
+   - Add `veltrix://auth-callback` (required for Google OAuth PKCE and Password Reset deep links back into the Android app).
+2. **Providers -> Email**:
+   - Ensure Email provider is enabled for Email/Password signup, login, and password reset.
+   - Configure SMTP or transactional email sender for password reset and email confirmation links.
+3. **Providers -> Google**:
+   - Enable **Google** provider and enter your Google Cloud OAuth 2.0 Web Client ID & Client Secret in the Supabase Dashboard (never in the Android app).
+   - Add Supabase's callback URL `https://vkgqznryahkwoylzbtvw.supabase.co/auth/v1/callback` as an Authorized Redirect URI in Google Cloud Console.
 
 ---
 
@@ -54,21 +61,9 @@ supabase secrets set \
   ALLOWED_ORIGINS="https://yourdomain.com"
 ```
 
-Notes:
-- `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` are automatically injected into Supabase Edge Functions at runtime.
-- Supported `EMAIL_PROVIDER` values: `resend` (default), `postmark`, `sendgrid`.
-- Optional Gemini model overrides (defaults are already configured):
-  - `GEMINI_MODEL_CHAT=gemini-2.5-flash`
-  - `GEMINI_MODEL_VISION=gemini-2.5-flash`
-  - `GEMINI_MODEL_TRANSCRIBE=gemini-2.5-flash`
-  - `GEMINI_MODEL_MEMORY=gemini-2.5-flash-lite`
-  - `GEMINI_MODEL_LIVE=gemini-2.5-flash-native-audio-preview-12-2025`
-
 ---
 
 ## 5. Deploy All 5 Supabase Edge Functions
-
-Deploy the unauthenticated OTP entry points with `--no-verify-jwt` (since the user is signing in) and the authenticated endpoints with JWT verification:
 
 ```bash
 supabase functions deploy send-email-otp --no-verify-jwt
@@ -78,56 +73,28 @@ supabase functions deploy gemini-proxy
 supabase functions deploy gemini-live-token
 ```
 
-Verify `supabase/config.toml` reflects the same JWT settings for local/CI runs.
+---
+
+## 6. Configure Public Client Credentials in AI Studio Secrets / CI
+
+Set ONLY these two public values in the **AI Studio Secrets panel** (and GitHub Actions secrets if building via CI):
+
+- `SUPABASE_URL` = `https://vkgqznryahkwoylzbtvw.supabase.co`
+- `SUPABASE_ANON_KEY` = your project's public publishable / anon key from **Supabase Dashboard -> Project Settings -> API**
+
+Never place `SUPABASE_SERVICE_ROLE_KEY`, `EMAIL_API_KEY`, or `GEMINI_API_KEY` in Android secrets or `.env.example`.
 
 ---
 
-## 6. Configure Public Client Credentials in AI Studio Secrets
-
-Open the **Secrets panel in Google AI Studio** and add ONLY these two public values:
-
-- `SUPABASE_URL` — `https://<YOUR_PROJECT_REF>.supabase.co`
-- `SUPABASE_ANON_KEY` — your project's public `anon` / publishable key from **Supabase Dashboard -> Project Settings -> API**
-
-Never add `SUPABASE_SERVICE_ROLE_KEY`, `EMAIL_API_KEY`, or `GEMINI_API_KEY` to AI Studio Secrets or `.env.example`.
-
----
-
-## 7. Verification & Automated Testing
-
-Run all automated suites before releasing a build:
+## 7. Verification Commands
 
 ```bash
-# 1. Supabase Edge Function OTP lifecycle & cryptographic tests (Node.js)
+# 1. Supabase Edge Function OTP tests (Node.js)
 node --test supabase/test/otpService.test.mjs
 
-# 2. Android unit, Robolectric UI, and Sentinel AI core module tests
+# 2. Android unit, Robolectric UI, Stage 2 Auth/RLS, and Sentinel AI tests
 gradle :sentinel-core:testDebugUnitTest :app:testDebugUnitTest
 
-# 3. Full Android APK compilation
+# 3. Full Android APK build
 gradle :app:assembleDebug
-```
-
-### Manual Device Verification Checklist
-1. **Fresh Email OTP Sign-In**: Enter email -> receive 6-digit OTP email -> verify -> confirm home screen opens, profile row is created in `public.profiles`, and AI memory initializes in `public.ai_memories`.
-2. **OTP Security Controls**: Confirm invalid email is rejected, resend button enforces 60s countdown, wrong OTP decrements attempts, and replaying a used OTP fails.
-3. **Session Persistence & Account Switching**: Force-close and reopen VELTRIX (session restores); sign out and sign in with a second email (zero cross-account memory or history leakage).
-4. **Gemini Chat, Vision, Transcription & Live Voice**: Test streaming chat, CameraX vision analysis, microphone transcription, and Gemini Live voice conversation.
-5. **Sentinel AI**: Open the Security Dashboard and run a full device security scan.
-6. **Account Deletion**: Trigger Delete Account in Settings -> confirm cascade removes `auth.users`, `public.profiles`, `public.user_settings`, `public.ai_memories`, and `public.conversations`.
-
----
-
-## 8. Rollback Point
-
-A complete pre-migration baseline archive of the prior Firebase configuration and source tree was preserved outside tracked source files before Phase 1 removal:
-
-- **Archive**: `.migration-backup/veltrix-firebase-baseline.tar.gz` (gitignored)
-- **SHA-256**: `7a5a81ab6b673374e213df4dcece47fba99e8f0e174bca02c5d4becdc5b2180d`
-
-To inspect or restore from the baseline archive:
-
-```bash
-sha256sum .migration-backup/veltrix-firebase-baseline.tar.gz
-tar -tzf .migration-backup/veltrix-firebase-baseline.tar.gz | head
 ```
