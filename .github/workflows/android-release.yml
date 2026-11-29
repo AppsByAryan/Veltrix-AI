@@ -1,4 +1,3 @@
-
 name: VELTRIX Automatic APK Build
 
 on:
@@ -29,6 +28,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
       - name: Restore signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -37,9 +41,7 @@ jobs:
           echo "KEYSTORE_PATH=$RUNNER_TEMP/veltrix-release.jks" >> "$GITHUB_ENV"
 
       - name: Build signed release APK
-        run: |
-          chmod +x gradlew
-          ./gradlew :app:assembleRelease
+        run: gradle :app:assembleRelease
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
