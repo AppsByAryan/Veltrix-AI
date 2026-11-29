@@ -16,8 +16,8 @@ import com.example.domain.model.MemorySource
 import com.example.domain.model.MemoryUiState
 import com.example.domain.model.ResponseStyle
 import com.example.domain.model.UserProfile
+import com.example.core.supabase.SupabaseApiException
 import com.example.ui.memory.MemoryViewModel
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -90,7 +90,7 @@ class MemoryManagerAndViewModelTest {
         assertEquals(1, firstReport.existingMemoryCount)
         assertTrue(fakeUserRepo.profileFlow.value!!.memoryInitialized)
         assertEquals(1, fakeMemoryRepo.stored.size)
-        assertEquals(MemoryConstraints.BASELINE_LANGUAGE_STYLE_DOC_ID, fakeMemoryRepo.stored.first().id)
+        assertEquals(MemoryManager.BASELINE_LANGUAGE_STYLE_KEY, fakeMemoryRepo.stored.first().normalizedKey)
 
         // Calling again with initialized profile must NOT create duplicates
         val updatedProfile = fakeUserRepo.profileFlow.value!!
@@ -252,7 +252,7 @@ class MemoryManagerAndViewModelTest {
     }
 
     @Test
-    fun `MemoryViewModel two-tier Flow unwrapping handles Firestore permission errors gracefully`() = runTest {
+    fun `MemoryViewModel two-tier Flow unwrapping handles Supabase permission errors gracefully`() = runTest {
         fakeUserRepo.seed(
             UserProfile(
                 uid = alice.uid,
@@ -261,11 +261,12 @@ class MemoryManagerAndViewModelTest {
                 memoryInitialized = true
             )
         )
-        fakeMemoryRepo.streamError = CancellationException("Cancelled by rules").apply {
+        fakeMemoryRepo.streamError = CancellationException("Cancelled by RLS").apply {
             initCause(
-                FirebaseFirestoreException(
-                    "Missing or insufficient permissions.",
-                    FirebaseFirestoreException.Code.PERMISSION_DENIED
+                SupabaseApiException(
+                    statusCode = 403,
+                    reason = "PERMISSION_DENIED",
+                    message = "Row-level security policy violation"
                 )
             )
         }
@@ -281,7 +282,7 @@ class MemoryManagerAndViewModelTest {
 
         val state = vm.uiState.value
         assertTrue("Expected Error state, got $state", state is MemoryUiState.Error)
-        assertTrue((state as MemoryUiState.Error).message.contains("security rules", ignoreCase = true))
+        assertTrue((state as MemoryUiState.Error).message.contains("row-level security", ignoreCase = true))
 
         job.cancel()
     }

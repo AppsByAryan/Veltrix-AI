@@ -133,7 +133,7 @@ fun MemoryManagementScreen(
             }
             .sortedWith(
                 compareByDescending<MemoryItem> { it.pinned }
-                    .thenByDescending { it.updatedAt?.seconds ?: 0L }
+                    .thenByDescending { it.updatedAt ?: 0L }
             )
     }
 

@@ -29,7 +29,6 @@ import com.example.ui.assistant.VeltrixAiConversationViewModel
 import com.example.ui.conversations.ConversationHistoryViewModel
 import com.example.ui.memory.MemoryViewModel
 import com.example.ui.profile.UserProfileViewModel
-import com.google.firebase.Timestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -58,9 +57,9 @@ import org.robolectric.annotation.Config
 /**
  * Stage 7 — End-to-End Cross-Stage Verification Suite.
  *
- * Exercises Stages 1–6 together across shared UID-partitioned in-memory Firestore fakes:
- * - Automatic profile creation & automatic AI memory activation on first Google Sign-In
- * - Gemini streaming with concise memory context injection & Firestore-confirmed memory writes
+ * Exercises Stages 1–6 together across shared UID-partitioned in-memory Supabase fakes:
+ * - Automatic profile creation & automatic AI memory activation on first Email OTP sign-in
+ * - Gemini streaming with concise memory context injection & Supabase-confirmed memory writes
  * - Cross-device conversation history sync & strict independence from persistent AI memory
  * - Multi-account UID isolation & returning-user preservation without duplicates
  * - Memory pause/resume semantics & permanent account deletion cascade
@@ -71,7 +70,7 @@ import org.robolectric.annotation.Config
 class VeltrixEndToEndStage7Test {
 
     private val testDispatcher = StandardTestDispatcher()
-    private lateinit var store: MultiUserInMemoryFirestore
+    private lateinit var store: MultiUserInMemorySupabase
     private lateinit var aiClient: E2EFakeAiClient
     private lateinit var voiceController: E2EFakeVoiceController
 
@@ -98,7 +97,7 @@ class VeltrixEndToEndStage7Test {
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
-        store = MultiUserInMemoryFirestore()
+        store = MultiUserInMemorySupabase()
         aiClient = E2EFakeAiClient()
         voiceController = E2EFakeVoiceController()
     }
@@ -138,15 +137,15 @@ class VeltrixEndToEndStage7Test {
 
         val readyProfile = (profileVm.uiState.value as UserProfileUiState.Ready).profile
         assertEquals(userAlice.uid, readyProfile.uid)
-        assertTrue("Memory must auto-initialize on Google Sign-In", readyProfile.memoryInitialized)
-        assertTrue("Memory must auto-activate on Google Sign-In", readyProfile.memoryEnabled)
+        assertTrue("Memory must auto-initialize on Email OTP sign-in", readyProfile.memoryInitialized)
+        assertTrue("Memory must auto-activate on Email OTP sign-in", readyProfile.memoryEnabled)
 
         val readyMemory = memoryVm.uiState.value as MemoryUiState.Ready
         assertEquals("Baseline preference memory should be seeded once", 1, readyMemory.memories.size)
         assertTrue(readyMemory.showPersonalizationNotice)
 
         // 2. Stage 4 + Stage 5: Submit a prompt -> Gemini receives concise memory context ->
-        // Firestore confirms new memory -> Conversation history records turn separately
+        // Supabase confirms new memory -> Conversation history records turn separately
         aiClient.replyChunks = listOf("Let's break down ", "robotics PID control step by step.")
         aiClient.extractedCandidates = listOf(
             MemoryCandidate(
@@ -175,7 +174,7 @@ class VeltrixEndToEndStage7Test {
             aiClient.lastSystemInstruction.contains("Prefers Hinglish", ignoreCase = true)
         )
         assertNotNull(
-            "Confirmed memory save banner must show only after Firestore confirms",
+            "Confirmed memory save banner must show only after Supabase confirms",
             aiVm.uiState.value.confirmedMemorySaveNotice
         )
 
@@ -224,7 +223,7 @@ class VeltrixEndToEndStage7Test {
     }
 
     @Test
-    fun `switching Google accounts strictly isolates UID data and returning preserves existing memories without duplicates`() = runTest {
+    fun `switching Supabase accounts strictly isolates UID data and returning preserves existing memories without duplicates`() = runTest {
         val memoryManager = MemoryManager(store, store)
 
         // Session 1: Alice signs in and adds a personal memory
@@ -245,7 +244,7 @@ class VeltrixEndToEndStage7Test {
         assertEquals(2, (aliceMemoryVm.uiState.value as MemoryUiState.Ready).memories.size)
         aliceJobs.forEach { it.cancel() }
 
-        // Session 2: Switch to Bob (different Firebase UID) -> Bob sees ZERO of Alice's data
+        // Session 2: Switch to Bob (different Supabase UID) -> Bob sees ZERO of Alice's data
         val bobProfileVm = UserProfileViewModel(store, userBob)
         val bobMemoryVm = MemoryViewModel(memoryManager, store, userBob)
         val bobJobs = listOf(
@@ -350,10 +349,10 @@ class VeltrixEndToEndStage7Test {
     }
 
     /**
-     * Multi-UID in-memory Cloud Firestore fake implementing UserRepository, MemoryRepository,
+     * Multi-UID in-memory Supabase fake implementing UserRepository, MemoryRepository,
      * and ConversationRepository with strict per-UID partitioning.
      */
-    private class MultiUserInMemoryFirestore : UserRepository, MemoryRepository, ConversationRepository {
+    private class MultiUserInMemorySupabase : UserRepository, MemoryRepository, ConversationRepository {
         private val profiles = MutableStateFlow<Map<String, UserProfile>>(emptyMap())
         private val memories = MutableStateFlow<Map<String, List<MemoryItem>>>(emptyMap())
         private val conversations = MutableStateFlow<Map<String, List<ConversationRecord>>>(emptyMap())
@@ -374,6 +373,7 @@ class VeltrixEndToEndStage7Test {
         ): Result<UserProfile> {
             val existing = profiles.value[user.uid]
             if (existing != null) return Result.success(existing)
+            val nowMs = System.currentTimeMillis()
             val created = UserProfile(
                 uid = user.uid,
                 displayName = user.displayName ?: user.firstName,
@@ -387,9 +387,9 @@ class VeltrixEndToEndStage7Test {
                 educationModeEnabled = defaultEducationMode,
                 schoolModeRestricted = defaultSchoolMode,
                 historyRetentionPolicy = HistoryRetentionPolicy.DAYS_30.name,
-                createdAt = Timestamp.now(),
-                updatedAt = Timestamp.now(),
-                lastSignInAt = Timestamp.now()
+                createdAt = nowMs,
+                updatedAt = nowMs,
+                lastSignInAt = nowMs
             )
             profiles.value = profiles.value + (user.uid to created)
             return Result.success(created)
@@ -475,8 +475,8 @@ class VeltrixEndToEndStage7Test {
                 source = source.name,
                 confidence = confidence,
                 pinned = pinned,
-                createdAt = Timestamp.now(),
-                updatedAt = Timestamp.now()
+                createdAt = System.currentTimeMillis(),
+                updatedAt = System.currentTimeMillis()
             )
             val updated = memories.value[userId].orEmpty().filterNot { it.id == id } + item
             memories.value = memories.value + (userId to updated)
@@ -500,7 +500,7 @@ class VeltrixEndToEndStage7Test {
                         normalizedKey = normalizedKey,
                         confidence = confidence ?: item.confidence,
                         pinned = pinned ?: item.pinned,
-                        updatedAt = Timestamp.now()
+                        updatedAt = System.currentTimeMillis()
                     )
                 } else {
                     item
@@ -538,6 +538,7 @@ class VeltrixEndToEndStage7Test {
             modeTag: String,
             sourceChannel: ConversationSourceChannel
         ): Result<ConversationRecord> {
+            val nowMs = System.currentTimeMillis()
             val record = ConversationRecord(
                 id = "conv_${idCounter++}",
                 uid = userId,
@@ -548,8 +549,8 @@ class VeltrixEndToEndStage7Test {
                 safetyClassification = safetyClassification.name,
                 modeTag = modeTag,
                 sourceChannel = sourceChannel.name,
-                createdAt = Timestamp.now(),
-                updatedAt = Timestamp.now()
+                createdAt = nowMs,
+                updatedAt = nowMs
             )
             val updated = listOf(record) + conversations.value[userId].orEmpty()
             conversations.value = conversations.value + (userId to updated)

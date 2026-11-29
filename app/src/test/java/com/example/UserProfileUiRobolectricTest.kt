@@ -32,7 +32,7 @@ class UserProfileUiRobolectricTest {
     val composeTestRule = createComposeRule()
 
     private val signedInUser = AuthenticatedUser(
-        uid = "firebase-uid-stage2",
+        uid = "supabase-uid-stage2",
         displayName = "Aarav Sharma",
         email = "aarav@veltrix.test",
         photoUrl = null
@@ -99,7 +99,7 @@ class UserProfileUiRobolectricTest {
     }
 
     @Test
-    fun `VeltrixSettingsScreen surfaces Firestore profile sync error and retry action`() {
+    fun `VeltrixSettingsScreen surfaces Supabase profile sync error and retry action`() {
         var retryClicks = 0
 
         composeTestRule.setContent {
@@ -109,7 +109,7 @@ class UserProfileUiRobolectricTest {
                     authenticatedUser = signedInUser,
                     authUiState = AuthUiState(authState = AuthState.Authenticated(signedInUser)),
                     profileUiState = UserProfileUiState.Error(
-                        message = "Cloud Firestore is temporarily unreachable."
+                        message = "VELTRIX cloud profile sync is temporarily unreachable."
                     ),
                     onRetryProfileSync = { retryClicks++ },
                     onUpdateTheme = {},
@@ -131,7 +131,7 @@ class UserProfileUiRobolectricTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("profile_sync_error_banner").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Cloud Firestore is temporarily unreachable.").assertIsDisplayed()
+        composeTestRule.onNodeWithText("VELTRIX cloud profile sync is temporarily unreachable.").assertIsDisplayed()
         composeTestRule.onNodeWithTag("profile_retry_sync_button").performClick()
         composeTestRule.waitForIdle()
         assertEquals(1, retryClicks)

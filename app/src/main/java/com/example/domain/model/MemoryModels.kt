@@ -1,21 +1,17 @@
 package com.example.domain.model
 
 import androidx.annotation.Keep
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
 
 /**
- * Schema bounds mirrored 1:1 with firestore.rules and firebase-blueprint.json.
+ * Schema bounds mirrored 1:1 with supabase/migrations/001_veltrix_schema.sql (`public.ai_memories`).
  */
 object MemoryConstraints {
-    const val SUBCOLLECTION_MEMORIES = "memories"
+    const val TABLE_AI_MEMORIES = "ai_memories"
     const val MIN_CONTENT_LENGTH = 3
     const val MAX_CONTENT_LENGTH = 500
     const val MAX_NORMALIZED_KEY_LENGTH = 160
-    const val DEFAULT_LIST_LIMIT = 50L
-    const val BASELINE_LANGUAGE_STYLE_DOC_ID = "init_language_style"
+    const val DEFAULT_LIST_LIMIT = 50
+    const val BASELINE_LANGUAGE_STYLE_KEY = "init_language_style"
 }
 
 /**
@@ -32,7 +28,7 @@ enum class MemoryCategory(val label: String, val description: String) {
     PERSONAL_FACT("Shared Facts", "Useful non-sensitive facts you explicitly shared");
 
     companion object {
-        fun fromFirestoreValue(raw: String?): MemoryCategory =
+        fun fromStorageValue(raw: String?): MemoryCategory =
             entries.firstOrNull { it.name == raw } ?: PREFERENCE
     }
 }
@@ -46,23 +42,18 @@ enum class MemorySource(val label: String) {
     PROFILE_INIT("Profile Initialisation");
 
     companion object {
-        fun fromFirestoreValue(raw: String?): MemorySource =
+        fun fromStorageValue(raw: String?): MemorySource =
             entries.firstOrNull { it.name == raw } ?: CONVERSATION
     }
 }
 
 /**
- * UID-isolated persistent AI memory document at /users/{userId}/memories/{memoryId}.
- *
- * Serialization safety rules:
- * - `@DocumentId val id` is populated from the Firestore document ID and NEVER written in maps.
- * - `@Keep` + `@IgnoreExtraProperties` + default values prevent deserialization crashes.
- * - Zero `is`-prefixed Boolean properties.
+ * User-isolated persistent AI memory record in `public.ai_memories` (RLS `auth.uid() = user_id`).
+ * Timestamps are UTC epoch milliseconds (`Long?`).
  */
 @Keep
-@IgnoreExtraProperties
 data class MemoryItem(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val uid: String = "",
     val category: String = MemoryCategory.PREFERENCE.name,
     val content: String = "",
@@ -70,20 +61,20 @@ data class MemoryItem(
     val source: String = MemorySource.CONVERSATION.name,
     val confidence: Double = 1.0,
     val pinned: Boolean = false,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
-    @ServerTimestamp val lastReferencedAt: Timestamp? = null
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null,
+    val lastReferencedAt: Long? = null
 ) {
     val resolvedCategory: MemoryCategory
-        get() = MemoryCategory.fromFirestoreValue(category)
+        get() = MemoryCategory.fromStorageValue(category)
 
     val resolvedSource: MemorySource
-        get() = MemorySource.fromFirestoreValue(source)
+        get() = MemorySource.fromStorageValue(source)
 }
 
 /**
  * Candidate memory extracted from user input or profile baseline before safety filtering
- * and Firestore confirmation.
+ * and Supabase persistence confirmation.
  */
 data class MemoryCandidate(
     val category: MemoryCategory,
@@ -96,7 +87,7 @@ data class MemoryCandidate(
 
 /**
  * Explicit outcome of attempting to persist a memory item.
- * VELTRIX never claims a memory was saved unless Firestore confirms the write.
+ * VELTRIX never claims a memory was saved unless Supabase confirms the write.
  */
 sealed interface MemorySaveOutcome {
     data class Saved(val item: MemoryItem) : MemorySaveOutcome
@@ -107,7 +98,7 @@ sealed interface MemorySaveOutcome {
 }
 
 /**
- * Summary returned after automatic memory initialisation on Google Sign-In.
+ * Summary returned after automatic memory initialisation upon Email OTP sign-in.
  */
 data class MemoryInitializationReport(
     val userId: String,
@@ -118,7 +109,7 @@ data class MemoryInitializationReport(
 )
 
 /**
- * Sealed UI state for the Stage 3 Automatic AI Memory subsystem.
+ * Sealed UI state for the Automatic AI Memory subsystem.
  */
 sealed interface MemoryUiState {
     data object Loading : MemoryUiState

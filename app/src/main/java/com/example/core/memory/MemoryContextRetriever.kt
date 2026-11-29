@@ -31,9 +31,9 @@ data class RetrievedMemoryContext(
  * Retrieves and ranks ONLY the most relevant saved memories for the upcoming conversation turn.
  *
  * Guarantees:
- * 1. If Memory is disabled (`memoryEnabled == false`), performs ZERO Firestore reads.
+ * 1. If Memory is disabled (`memoryEnabled == false`), performs ZERO database reads.
  * 2. Never dumps the full memory collection into Gemini (caps at maxItems and maxChars).
- * 3. Handles Firestore/network failures gracefully (`DEGRADED_FAILURE`) without ever
+ * 3. Handles Supabase/network failures gracefully (`DEGRADED_FAILURE`) without ever
  *    crashing or blocking voice/text conversations.
  */
 class MemoryContextRetriever(
@@ -103,7 +103,7 @@ class MemoryContextRetriever(
             .map { item -> item to scoreRelevance(item, queryTokens) }
             .sortedWith(
                 compareByDescending<Pair<MemoryItem, Double>> { it.second }
-                    .thenByDescending { it.first.updatedAt?.seconds ?: 0L }
+                    .thenByDescending { it.first.updatedAt ?: 0L }
             )
             .map { it.first }
 

@@ -483,7 +483,7 @@ fun VeltrixHomeScreen(
             }
         }
 
-        // Optional Stage 3 Firestore-confirmed memory save / safety filter banner
+        // Optional Stage 3 Supabase-confirmed memory save / safety filter banner
         if (memoryUiState is MemoryUiState.Ready &&
             (memoryUiState.statusMessage != null || memoryUiState.errorMessage != null)
         ) {
@@ -526,7 +526,7 @@ fun VeltrixHomeScreen(
             }
         }
 
-        // Stage 4: Firestore-confirmed automatic memory save banner (shown ONLY after Firestore confirms)
+        // Stage 4: Supabase-confirmed automatic memory save banner (shown ONLY after database confirms)
         if (confirmedMemorySaveNotice != null) {
             item {
                 Surface(

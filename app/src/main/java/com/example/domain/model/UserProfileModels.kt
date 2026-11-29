@@ -1,15 +1,13 @@
 package com.example.domain.model
 
 import androidx.annotation.Keep
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
 
 /**
- * Schema constraints mirrored 1:1 with firestore.rules and firebase-blueprint.json.
+ * Schema constraints mirrored 1:1 with supabase/migrations/001_veltrix_schema.sql.
  */
 object UserProfileConstraints {
-    const val COLLECTION_USERS = "users"
+    const val TABLE_PROFILES = "profiles"
+    const val TABLE_USER_SETTINGS = "user_settings"
     const val MIN_DISPLAY_NAME_LENGTH = 1
     const val MAX_DISPLAY_NAME_LENGTH = 120
     const val MAX_EMAIL_LENGTH = 254
@@ -18,7 +16,7 @@ object UserProfileConstraints {
 }
 
 /**
- * Preferred VELTRIX communication tone persisted in the user's Cloud Firestore profile.
+ * Preferred VELTRIX communication tone persisted in the user's Supabase PostgreSQL profile.
  */
 enum class ResponseStyle(val label: String, val description: String) {
     BALANCED("Balanced", "Clear, natural answers tailored to the task"),
@@ -27,7 +25,7 @@ enum class ResponseStyle(val label: String, val description: String) {
     EDUCATIONAL("Educational", "Step-by-step teaching without skipping reasoning");
 
     companion object {
-        fun fromFirestoreValue(raw: String?): ResponseStyle =
+        fun fromStorageValue(raw: String?): ResponseStyle =
             entries.firstOrNull { it.name == raw } ?: BALANCED
     }
 }
@@ -36,16 +34,12 @@ fun parseAssistantLanguage(raw: String?): AssistantLanguage =
     AssistantLanguage.entries.firstOrNull { it.name == raw } ?: AssistantLanguage.ENGLISH
 
 /**
- * UID-isolated Cloud Firestore profile stored at /users/{userId}.
+ * User-isolated Supabase PostgreSQL profile stored in `public.profiles` (keyed by `auth.uid()`).
  *
- * Serialization safety rules:
- * - Annotated with @Keep and @IgnoreExtraProperties for R8 and forward-compatibility.
- * - Default values on every property so Firestore's CustomClassMapper can construct safely.
- * - Zero `is`-prefixed Boolean properties (prevents JavaBean getter name drift).
- * - Never stores passwords, OAuth tokens, or sensitive credentials.
+ * Timestamps are stored as UTC epoch milliseconds (`Long?`).
+ * Never stores passwords, OAuth tokens, or sensitive credentials.
  */
 @Keep
-@IgnoreExtraProperties
 data class UserProfile(
     val uid: String = "",
     val displayName: String = "",
@@ -59,22 +53,22 @@ data class UserProfile(
     val educationModeEnabled: Boolean = false,
     val schoolModeRestricted: Boolean = false,
     val historyRetentionPolicy: String? = null,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
-    @ServerTimestamp val lastSignInAt: Timestamp? = null
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null,
+    val lastSignInAt: Long? = null
 ) {
     val resolvedLanguage: AssistantLanguage
         get() = parseAssistantLanguage(preferredLanguage)
 
     val resolvedResponseStyle: ResponseStyle
-        get() = ResponseStyle.fromFirestoreValue(responseStyle)
+        get() = ResponseStyle.fromStorageValue(responseStyle)
 
     val resolvedHistoryRetentionPolicy: HistoryRetentionPolicy
-        get() = HistoryRetentionPolicy.fromFirestoreValue(historyRetentionPolicy)
+        get() = HistoryRetentionPolicy.fromStorageValue(historyRetentionPolicy)
 }
 
 /**
- * Sealed UI state for the Cloud Firestore user profile lifecycle.
+ * Sealed UI state for the Supabase user profile lifecycle.
  */
 sealed interface UserProfileUiState {
     data object Loading : UserProfileUiState

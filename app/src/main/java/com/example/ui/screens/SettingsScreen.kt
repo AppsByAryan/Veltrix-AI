@@ -174,12 +174,12 @@ fun VeltrixSettingsScreen(
         item {
             ScreenTopHeader(
                 title = "Settings & Privacy Architecture",
-                subtitle = "Google Identity, Persistent Preferences & Policy Controls",
+                subtitle = "Account Identity, Persistent Preferences & Policy Controls",
                 onBack = onBack
             )
         }
 
-        // 0. Google Account & Cloud Firestore Profile Card (Stage 1 & Stage 2)
+        // 0. VELTRIX Account & Supabase Cloud Profile Card
         if (authenticatedUser != null) {
             item {
                 var isEditingName by rememberSaveable(authenticatedUser.uid) { mutableStateOf(false) }
@@ -191,7 +191,7 @@ fun VeltrixSettingsScreen(
                     mutableStateOf(currentDisplayName)
                 }
 
-                SettingsSectionCard(title = "GOOGLE ACCOUNT & CLOUD FIRESTORE PROFILE") {
+                SettingsSectionCard(title = "VELTRIX ACCOUNT & SUPABASE CLOUD PROFILE") {
                     AnimatedVisibility(visible = authUiState.errorMessage != null || authUiState.infoMessage != null) {
                         val isError = authUiState.errorMessage != null
                         val message = authUiState.errorMessage ?: authUiState.infoMessage.orEmpty()
@@ -229,7 +229,7 @@ fun VeltrixSettingsScreen(
                         }
                     }
 
-                    // Cloud Firestore Profile Sync Status Indicator
+                    // Supabase Profile Sync Status Indicator
                     when (profileUiState) {
                         UserProfileUiState.Loading -> {
                             Surface(
@@ -419,7 +419,7 @@ fun VeltrixSettingsScreen(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = "UID: ${authenticatedUser.uid}",
+                                    text = "${authenticatedUser.authProviderLabel} • UID: ${authenticatedUser.uid}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ElectricCyan,
                                     maxLines = 1,
@@ -1117,7 +1117,7 @@ fun VeltrixSettingsScreen(
                 )
 
                 Text(
-                    text = "Cloud Processing Transparency: Google Sign-In authenticates via Firebase Authentication, and upcoming AI memory & Gemini Live features process context via encrypted Firebase cloud endpoints rather than strictly on-device.",
+                    text = "Cloud Processing Transparency: Email OTP authenticates via Supabase Auth & Edge Functions, profiles/memories/history sync with Row Level Security in Supabase PostgreSQL, and Gemini chat, vision & Live voice connect via encrypted authenticated backend endpoints.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

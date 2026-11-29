@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
-    <!-- Exclude local auth tokens, App Check caches, and local preference stores from cloud backup
-         and device-to-device transfers. Authenticated user data syncs cleanly via Cloud Firestore. -->
+    <!-- Exclude local Supabase session tokens (datastore/veltrix_supabase_session.preferences_pb) and local preference stores from cloud backup
+         and device-to-device transfers. Authenticated user data syncs cleanly via Supabase PostgreSQL with Row Level Security. -->
     <cloud-backup>
         <exclude domain="sharedpref" path="." />
         <exclude domain="file" path="datastore/" />

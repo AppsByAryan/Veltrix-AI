@@ -15,14 +15,14 @@ import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 
 /**
- * Coordinates automatic AI memory initialisation on Google Sign-In, sensitive-data filtering,
- * duplicate prevention, selective extraction, and Firestore-confirmed persistence.
+ * Coordinates automatic AI memory initialisation on Email OTP sign-in, sensitive-data filtering,
+ * duplicate prevention, selective extraction, and Supabase-confirmed persistence.
  *
  * Strictly guarantees:
  * 1. New signed-in users automatically get an active memory profile without duplicates.
  * 2. Returning users keep all existing memories and their chosen Memory On/Off setting.
  * 3. Passwords, tokens, financial numbers, and government IDs are never stored.
- * 4. Memory saves are never reported as successful until Cloud Firestore confirms the write.
+ * 4. Memory saves are never reported as successful until Supabase PostgreSQL confirms the write.
  */
 class MemoryManager(
     private val userRepository: UserRepository,
@@ -33,12 +33,12 @@ class MemoryManager(
         memoryRepository.observeMemories(userId)
 
     /**
-     * Idempotently initialises the signed-in user's personal AI memory profile in Cloud Firestore.
+     * Idempotently initialises the signed-in user's personal AI memory profile in Supabase PostgreSQL.
      *
      * - If the user has not yet been initialised (`!profile.memoryInitialized`):
      *   activates memory (`memoryEnabled = true`), seeds a single deterministic baseline
      *   language & style preference record if no memories exist yet, and marks
-     *   `memoryInitialized = true` on `/users/{uid}` only after Firestore confirms.
+     *   `memoryInitialized = true` on `public.profiles` only after Supabase confirms.
      * - If the user is a returning user (`profile.memoryInitialized == true`):
      *   preserves all existing memories and strictly honours their existing `memoryEnabled` state.
      */
@@ -65,8 +65,8 @@ class MemoryManager(
 
         var baselineSeeded = false
         val hasBaselineDoc = existingMemories.any {
-            it.id == MemoryConstraints.BASELINE_LANGUAGE_STYLE_DOC_ID ||
-                it.normalizedKey == BASELINE_LANGUAGE_STYLE_KEY
+            it.normalizedKey == BASELINE_LANGUAGE_STYLE_KEY ||
+                it.normalizedKey == MemoryConstraints.BASELINE_LANGUAGE_STYLE_KEY
         }
 
         if (existingMemories.isEmpty() && !hasBaselineDoc) {
@@ -80,7 +80,7 @@ class MemoryManager(
                 source = MemorySource.PROFILE_INIT,
                 confidence = 0.95,
                 pinned = false,
-                deterministicDocId = MemoryConstraints.BASELINE_LANGUAGE_STYLE_DOC_ID
+                deterministicDocId = null
             )
             if (createResult.isFailure) {
                 return Result.failure(createResult.exceptionOrNull()!!)
@@ -88,7 +88,7 @@ class MemoryManager(
             baselineSeeded = true
         }
 
-        // Only mark memoryInitialized = true after Firestore confirms baseline creation.
+        // Only mark memoryInitialized = true after Supabase confirms baseline creation.
         val activateResult = userRepository.updateMemorySettings(
             userId = user.uid,
             memoryEnabled = true,
@@ -111,7 +111,7 @@ class MemoryManager(
     }
 
     /**
-     * Toggles Memory On/Off on `/users/{uid}` without ever deleting saved memories.
+     * Toggles Memory On/Off on `public.profiles` without ever deleting saved memories.
      */
     suspend fun setMemoryEnabled(userId: String, enabled: Boolean): Result<Unit> {
         return userRepository.updateMemorySettings(
@@ -122,7 +122,7 @@ class MemoryManager(
 
     /**
      * Saves or deduplicates a single candidate memory item after enforcing Memory On/Off,
-     * safety filtering, and Firestore confirmation.
+     * safety filtering, and Supabase confirmation.
      */
     suspend fun saveUsefulMemory(
         userId: String,
@@ -262,7 +262,7 @@ class MemoryManager(
     }
 
     /**
-     * Validates and updates an existing saved memory in Cloud Firestore.
+     * Validates and updates an existing saved memory in Supabase PostgreSQL.
      * Enforces length bounds and sensitive-data filtering even during manual edits.
      */
     suspend fun editSavedMemory(

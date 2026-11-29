@@ -5,7 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.ai.AiChatTurn
-import com.example.core.ai.FirebaseVeltrixAiClient
+import com.example.core.ai.DirectGeminiAiClient
 import com.example.core.ai.VeltrixAiClient
 import com.example.core.ai.VeltrixPromptBuilder
 import com.example.core.diagnostics.VeltrixDiagnostics
@@ -13,14 +13,13 @@ import com.example.core.memory.MemoryContextRetriever
 import com.example.core.memory.MemoryManager
 import com.example.core.memory.MemoryRetrievalStatus
 import com.example.core.memory.RetrievedMemoryContext
+import com.example.core.supabase.SupabaseClientProvider
 import com.example.core.voice.AndroidAudioRecorder
 import com.example.core.voice.AndroidVeltrixVoiceController
 import com.example.core.voice.AudioRecorder
-import com.example.core.voice.FirebaseGeminiLiveVoiceClient
+import com.example.core.voice.DirectGeminiLiveVoiceClient
 import com.example.core.voice.LiveVoiceSessionClient
 import com.example.core.voice.VoiceSessionController
-import com.example.data.memory.FirestoreMemoryRepository
-import com.example.data.user.FirestoreUserRepository
 import com.example.domain.model.ActionSafetyLevel
 import com.example.domain.model.AssistantLanguage
 import com.example.domain.model.AuthenticatedUser
@@ -75,10 +74,10 @@ data class VeltrixAiUiState(
  *
  * Connects:
  * 1. Concise pre-conversation memory retrieval (`MemoryContextRetriever`) — bounded & resilient.
- * 2. Real-time full-duplex Gemini Live API voice conversations (`gemini-3.8-live`) via `LiveVoiceSessionClient`.
- * 3. Dedicated microphone audio transcription (`gemini-3.5-transcribe`) via `AudioRecorder` + `VeltrixAiClient`.
- * 4. Streaming text Gemini responses (`gemini-3.8-flash`) via Firebase AI Logic (`VeltrixAiClient`).
- * 5. Post-turn selective memory extraction + safety filter + Firestore-confirmed saves (`MemoryManager`).
+ * 2. Real-time full-duplex Gemini Live API voice conversations via `DirectGeminiLiveVoiceClient`.
+ * 3. Dedicated microphone audio transcription via `AudioRecorder` + `DirectGeminiAiClient`.
+ * 4. Streaming text Gemini responses (`gemini-2.5-flash`) via authenticated `gemini-proxy`.
+ * 5. Post-turn selective memory extraction + safety filter + Supabase-confirmed saves (`MemoryManager`).
  */
 class VeltrixAiConversationViewModel(
     private val aiClient: VeltrixAiClient,
@@ -161,7 +160,7 @@ class VeltrixAiConversationViewModel(
 
     /**
      * Starts or stops a real-time voice conversation.
-     * Uses Firebase AI Logic Gemini Live API (`gemini-3.8-live`) when configured,
+     * Uses Direct Gemini Live API (via authenticated ephemeral tokens) when configured,
      * with seamless fallback to on-device SpeechRecognizer + TTS when Live client is absent.
      */
     fun toggleVoiceSession(
@@ -307,11 +306,11 @@ class VeltrixAiConversationViewModel(
                     liveTranscript = "",
                     streamingResponse = "",
                     aiErrorMessage = null,
-                    statusBannerMessage = "Connecting to Gemini Live (${FirebaseVeltrixAiClient.MODEL_LIVE_CONVERSATION})…"
+                    statusBannerMessage = "Connecting to Gemini Live…"
                 )
             }
 
-            // 1. Pre-warm relevant saved memories (gracefully degrades on Firestore error)
+            // 1. Pre-warm relevant saved memories (gracefully degrades on network/database error)
             val prewarm = memoryContextRetriever.retrieveRelevantContext(
                 userId = authenticatedUser.uid,
                 query = null,
@@ -599,7 +598,7 @@ class VeltrixAiConversationViewModel(
                                 isTranscribingAudio = false,
                                 transcribedAudioText = transcript,
                                 transcriptionErrorMessage = null,
-                                statusBannerMessage = "Audio transcribed with ${FirebaseVeltrixAiClient.MODEL_AUDIO_TRANSCRIBE}."
+                                statusBannerMessage = "Audio transcribed with ${DirectGeminiAiClient.MODEL_AUDIO_TRANSCRIBE}."
                             )
                         }
                     }
@@ -800,10 +799,10 @@ class VeltrixAiConversationViewModel(
     /**
      * Submits a user text or spoken prompt through:
      * 1. 3-tier Action Safety Classifier (blocks NEVER_AUTONOMOUS before any AI execution).
-     * 2. Concise pre-conversation memory retrieval (gracefully degrades on Firestore error).
-     * 3. Streaming Gemini 3.8 Flash response via Firebase AI Logic.
-     * 4. Optional natural TTS playback for legacy voice sessions.
-     * 5. Background selective memory extraction + Firestore-confirmed persistence.
+     * 2. Concise pre-conversation memory retrieval (gracefully degrades on database error).
+     * 3. Streaming Gemini 2.5 Flash response via authenticated Gemini proxy.
+     * 4. Optional natural TTS playback for fallback voice sessions.
+     * 5. Background selective memory extraction + Supabase-confirmed persistence.
      */
     fun submitPrompt(
         promptOverride: String? = null,
@@ -921,7 +920,7 @@ class VeltrixAiConversationViewModel(
                 .reversed()
                 .map { AiChatTurn(userMessage = it.userPrompt, assistantReply = it.assistantResponse) }
 
-            // 3. Stream live Gemini response via Firebase AI Logic (transparent error propagation)
+            // 3. Stream live Gemini response via authenticated Gemini proxy (transparent error propagation)
             val fullReplyBuilder = StringBuilder()
             try {
                 aiClient.streamAssistantResponse(
@@ -966,7 +965,7 @@ class VeltrixAiConversationViewModel(
             val finalReply = fullReplyBuilder.toString().trim()
             val activeLang = userProfile?.resolvedLanguage ?: settings.language
             val modeLabel = buildString {
-                append(if (isVoiceTurn) "Gemini Voice" else "Gemini 3.8")
+                append(if (isVoiceTurn) "Gemini Voice" else "Gemini 2.5")
                 if (memoryContext.selectedMemories.isNotEmpty()) {
                     append(" • ${memoryContext.selectedMemories.size} mem")
                 } else if (memoryContext.status == MemoryRetrievalStatus.DEGRADED_FAILURE) {
@@ -1058,7 +1057,7 @@ class VeltrixAiConversationViewModel(
                 )
             }
 
-            // 5. Post-turn selective memory extraction & Firestore-confirmed persistence
+            // 5. Post-turn selective memory extraction & Supabase-confirmed persistence
             if (memoryEnabled) {
                 scheduleSelectiveMemorySave(
                     userMessage = rawPrompt,
@@ -1074,7 +1073,7 @@ class VeltrixAiConversationViewModel(
      * Strictly guarantees:
      * - Never blocks or breaks the conversation.
      * - Runs sensitive-data safety filtering inside `MemoryManager.saveUsefulMemory(...)`.
-     * - Never reports a memory as saved unless Cloud Firestore returns `Result.success`.
+     * - Never reports a memory as saved unless Supabase PostgreSQL returns `Result.success`.
      */
     private fun scheduleSelectiveMemorySave(
         userMessage: String,
@@ -1118,7 +1117,7 @@ class VeltrixAiConversationViewModel(
                         MemorySaveOutcome.SkippedDisabled -> Unit
                     }
                 }
-                // On Firestore failure: intentionally DO NOT claim the memory was saved.
+                // On database failure: intentionally DO NOT claim the memory was saved.
             }
 
             if (confirmedContents.isNotEmpty()) {
@@ -1216,13 +1215,12 @@ class VeltrixAiConversationViewModel(
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 val appContext = context.applicationContext
-                val userRepository = FirestoreUserRepository(appContext)
-                val memoryRepository = FirestoreMemoryRepository(appContext)
-                val memoryManager = MemoryManager(userRepository, memoryRepository)
-                val retriever = MemoryContextRetriever(memoryRepository)
-                val aiClient = FirebaseVeltrixAiClient()
+                val container = SupabaseClientProvider.get(appContext)
+                val memoryManager = MemoryManager(container.userRepository, container.memoryRepository)
+                val retriever = MemoryContextRetriever(container.memoryRepository)
+                val aiClient = DirectGeminiAiClient(container.httpClient)
                 val voiceController = AndroidVeltrixVoiceController(appContext)
-                val liveVoiceClient = FirebaseGeminiLiveVoiceClient(appContext)
+                val liveVoiceClient = DirectGeminiLiveVoiceClient(appContext, container.httpClient)
                 val audioRecorder = AndroidAudioRecorder(appContext)
                 return VeltrixAiConversationViewModel(
                     aiClient = aiClient,

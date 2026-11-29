@@ -1,33 +1,26 @@
 package com.example.data.user
 
-import android.content.Context
-import com.example.core.firebase.FirestoreProvider
-import com.example.core.firebase.OperationType
-import com.example.core.firebase.extractFirestoreException
-import com.example.core.firebase.handleFirestoreError
+import com.example.core.diagnostics.VeltrixDiagnostics
+import com.example.core.supabase.SupabaseHttpClient
+import com.example.core.supabase.SupabaseOperationType
+import com.example.core.supabase.handleSupabaseError
 import com.example.domain.model.AssistantLanguage
 import com.example.domain.model.AuthenticatedUser
 import com.example.domain.model.HistoryRetentionPolicy
 import com.example.domain.model.ResponseStyle
 import com.example.domain.model.UserProfile
 import com.example.domain.model.UserProfileConstraints
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.MetadataChanges
-import com.google.firebase.firestore.snapshots
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
 
 /**
- * Modular Cloud Firestore user profile repository boundary.
- * Strictly enforces UID-scoped document access at /users/{userId}.
+ * Contract for UID-isolated user profile persistence and reactive observation.
  */
 interface UserRepository {
     fun observeUserProfile(userId: String): Flow<UserProfile?>
@@ -63,173 +56,119 @@ interface UserRepository {
     suspend fun deleteUserProfile(userId: String): Result<Unit>
 }
 
-class FirestoreUserRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+/**
+ * UID-isolated Supabase PostgreSQL repository for `public.profiles` (protected by RLS `auth.uid() = id`).
+ *
+ * Maintains a shared per-user reactive StateFlow so profile updates propagate instantaneously
+ * across Profile, Memory, Conversation History, and Settings ViewModels.
+ */
+class SupabaseUserRepository(
+    private val httpClient: SupabaseHttpClient
 ) : UserRepository {
 
-    constructor(context: Context) : this(
-        db = FirestoreProvider.getDatabase(context.applicationContext),
-        auth = Firebase.auth
-    )
+    private val cacheMutex = Mutex()
+    private val profileCache = MutableStateFlow<Pair<String, UserProfile?>?>(null)
 
-    private fun userDocRef(userId: String) =
-        db.collection(UserProfileConstraints.COLLECTION_USERS).document(userId)
-
-    private fun userDocPath(userId: String): String =
-        "${UserProfileConstraints.COLLECTION_USERS}/$userId"
-
-    /**
-     * Real-time document snapshot stream for /users/{userId}.
-     * Uses ServerTimestampBehavior.ESTIMATE so pending local writes never emit null timestamps.
-     */
-    override fun observeUserProfile(userId: String): Flow<UserProfile?> {
-        val path = userDocPath(userId)
-        return userDocRef(userId)
-            .snapshots(MetadataChanges.EXCLUDE)
-            .map { snapshot ->
-                if (!snapshot.exists()) {
-                    null
-                } else {
-                    snapshot.toObject(
-                        UserProfile::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-            }
-            .catch { error ->
-                val firestoreError = extractFirestoreException(error)
-                if (firestoreError != null || error !is CancellationException) {
-                    handleFirestoreError(error, OperationType.GET, path)
-                }
-                throw error
-            }
+    fun clearCache() {
+        profileCache.value = null
     }
 
-    /**
-     * Ensures /users/{uid} exists for an authenticated user without creating duplicates or
-     * overwriting existing preferences on returning sign-ins.
-     */
+    override fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
+        val initial = fetchUserProfileRemote(userId)
+        publishToCache(userId, initial)
+        emitAll(
+            profileCache.map { entry ->
+                if (entry?.first == userId) entry.second else null
+            }
+        )
+    }
+
+    suspend fun getUserProfileOnce(userId: String): Result<UserProfile?> = runCatching {
+        val fetched = fetchUserProfileRemote(userId)
+        publishToCache(userId, fetched)
+        fetched
+    }
+
     override suspend fun ensureUserProfile(
         user: AuthenticatedUser,
         defaultLanguage: AssistantLanguage,
         defaultEducationMode: Boolean,
         defaultSchoolMode: Boolean
-    ): Result<UserProfile> {
-        val path = userDocPath(user.uid)
-        return try {
-            requireSignedInOwner(user.uid)
+    ): Result<UserProfile> = runCatching {
+        val existing = fetchUserProfileRemote(user.uid)
+        val nowIso = SupabaseHttpClient.nowIsoUtc()
 
-            val docRef = userDocRef(user.uid)
-            val snapshot = docRef.get().await()
-
-            if (!snapshot.exists()) {
-                val safeName = sanitizeDisplayName(user.displayName ?: user.firstName)
-                val safeEmail = sanitizeOptionalString(user.email, UserProfileConstraints.MAX_EMAIL_LENGTH)
-                val safePhotoUrl = sanitizeOptionalString(user.photoUrl, UserProfileConstraints.MAX_PHOTO_URL_LENGTH)
-
-                // Exact keyset aligned 1:1 with isValidUserProfile in firestore.rules
-                val createPayload = mapOf<String, Any?>(
-                    "uid" to user.uid,
-                    "displayName" to safeName,
-                    "email" to safeEmail,
-                    "photoUrl" to safePhotoUrl,
-                    "preferredLanguage" to defaultLanguage.name,
-                    "responseStyle" to ResponseStyle.BALANCED.name,
-                    "accountRole" to UserProfileConstraints.ROLE_STANDARD,
-                    "memoryEnabled" to true,
-                    "memoryInitialized" to false,
-                    "educationModeEnabled" to defaultEducationMode,
-                    "schoolModeRestricted" to defaultSchoolMode,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                    "lastSignInAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null }
-
-                docRef.set(createPayload).await()
-
-                val createdProfile = UserProfile(
-                    uid = user.uid,
-                    displayName = safeName,
-                    email = safeEmail,
-                    photoUrl = safePhotoUrl,
-                    preferredLanguage = defaultLanguage.name,
-                    responseStyle = ResponseStyle.BALANCED.name,
-                    accountRole = UserProfileConstraints.ROLE_STANDARD,
-                    memoryEnabled = true,
-                    memoryInitialized = false,
-                    educationModeEnabled = defaultEducationMode,
-                    schoolModeRestricted = defaultSchoolMode
-                )
-                Result.success(createdProfile)
-            } else {
-                val existingProfile = snapshot.toObject(
-                    UserProfile::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ) ?: UserProfile(
-                    uid = user.uid,
-                    displayName = sanitizeDisplayName(user.displayName ?: user.firstName)
-                )
-
-                // Preserve user-customized displayName, language, responseStyle, and memory settings.
-                // Only refresh sign-in timestamp and non-blank Google metadata if updated.
-                val partialUpdates = mutableMapOf<String, Any>(
-                    "lastSignInAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-
-                val safeEmail = sanitizeOptionalString(user.email, UserProfileConstraints.MAX_EMAIL_LENGTH)
-                if (safeEmail != null && safeEmail != existingProfile.email) {
-                    partialUpdates["email"] = safeEmail
-                }
-
-                val safePhotoUrl = sanitizeOptionalString(user.photoUrl, UserProfileConstraints.MAX_PHOTO_URL_LENGTH)
-                if (safePhotoUrl != null && safePhotoUrl != existingProfile.photoUrl) {
-                    partialUpdates["photoUrl"] = safePhotoUrl
-                }
-
-                docRef.update(partialUpdates).await()
-                Result.success(
-                    existingProfile.copy(
-                        email = safeEmail ?: existingProfile.email,
-                        photoUrl = safePhotoUrl ?: existingProfile.photoUrl
-                    )
-                )
+        if (existing != null) {
+            val patch = JSONObject()
+                .put("last_sign_in_at", nowIso)
+            if (!user.email.isNullOrBlank()) {
+                patch.put("email", user.email.take(UserProfileConstraints.MAX_EMAIL_LENGTH))
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
+            if (!user.photoUrl.isNullOrBlank()) {
+                patch.put("photo_url", user.photoUrl.take(UserProfileConstraints.MAX_PHOTO_URL_LENGTH))
+            }
+            val updatedArr = httpClient.postgrestPatch(
+                table = UserProfileConstraints.TABLE_PROFILES,
+                queryParams = listOf("id" to "eq.${user.uid}"),
+                payload = patch
+            )
+            val resolved = if (updatedArr.length() > 0) {
+                parseProfile(updatedArr.getJSONObject(0))
+            } else {
+                existing.copy(lastSignInAt = System.currentTimeMillis())
+            }
+            publishToCache(user.uid, resolved)
+            VeltrixDiagnostics.logDatabase(event = "profile_refreshed", uid = user.uid)
+            return@runCatching resolved
         }
+
+        val resolvedDisplayName = sanitizeDisplayName(
+            user.displayName ?: user.email?.substringBefore("@") ?: "VELTRIX User"
+        )
+        val payload = JSONObject()
+            .put("id", user.uid)
+            .put("display_name", resolvedDisplayName)
+            .put("preferred_language", defaultLanguage.name)
+            .put("response_style", ResponseStyle.BALANCED.name)
+            .put("account_role", UserProfileConstraints.ROLE_STANDARD)
+            .put("memory_enabled", true)
+            .put("memory_initialized", false)
+            .put("education_mode_enabled", defaultEducationMode)
+            .put("school_mode_restricted", defaultSchoolMode)
+            .put("history_retention_policy", HistoryRetentionPolicy.DAYS_30.name)
+            .put("last_sign_in_at", nowIso)
+        if (!user.email.isNullOrBlank()) {
+            payload.put("email", user.email.take(UserProfileConstraints.MAX_EMAIL_LENGTH))
+        }
+        if (!user.photoUrl.isNullOrBlank()) {
+            payload.put("photo_url", user.photoUrl.take(UserProfileConstraints.MAX_PHOTO_URL_LENGTH))
+        }
+
+        val createdJson = httpClient.postgrestInsertOrUpsert(
+            table = UserProfileConstraints.TABLE_PROFILES,
+            payload = payload,
+            upsert = true,
+            onConflict = "id"
+        )
+        val created = parseProfile(createdJson)
+        publishToCache(user.uid, created)
+        VeltrixDiagnostics.logDatabase(event = "profile_created", uid = user.uid)
+        created
+    }.onFailure { err ->
+        VeltrixDiagnostics.logDatabase(
+            event = "profile_ensure_failed",
+            uid = user.uid,
+            details = err.javaClass.simpleName,
+            isError = true
+        )
     }
 
-    override suspend fun updateDisplayName(userId: String, displayName: String): Result<Unit> {
-        val path = userDocPath(userId)
-        val trimmed = displayName.trim()
-        if (trimmed.length !in UserProfileConstraints.MIN_DISPLAY_NAME_LENGTH..UserProfileConstraints.MAX_DISPLAY_NAME_LENGTH) {
-            return Result.failure(
-                IllegalArgumentException(
-                    "Display name must be between ${UserProfileConstraints.MIN_DISPLAY_NAME_LENGTH} and ${UserProfileConstraints.MAX_DISPLAY_NAME_LENGTH} characters."
-                )
-            )
+    override suspend fun updateDisplayName(userId: String, displayName: String): Result<Unit> = runCatching {
+        val cleaned = displayName.trim()
+        require(cleaned.length in UserProfileConstraints.MIN_DISPLAY_NAME_LENGTH..UserProfileConstraints.MAX_DISPLAY_NAME_LENGTH) {
+            "Display name must be between ${UserProfileConstraints.MIN_DISPLAY_NAME_LENGTH} and ${UserProfileConstraints.MAX_DISPLAY_NAME_LENGTH} characters."
         }
-
-        return try {
-            requireSignedInOwner(userId)
-            userDocRef(userId).update(
-                mapOf(
-                    "displayName" to trimmed,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
-        }
+        patchProfile(userId, JSONObject().put("display_name", cleaned))
     }
 
     override suspend fun updateAssistantPreferences(
@@ -238,28 +177,14 @@ class FirestoreUserRepository(
         responseStyle: ResponseStyle?,
         educationModeEnabled: Boolean?,
         schoolModeRestricted: Boolean?
-    ): Result<Unit> {
-        val path = userDocPath(userId)
-        val updates = mutableMapOf<String, Any>()
-        preferredLanguage?.let { updates["preferredLanguage"] = it.name }
-        responseStyle?.let { updates["responseStyle"] = it.name }
-        educationModeEnabled?.let { updates["educationModeEnabled"] = it }
-        schoolModeRestricted?.let { updates["schoolModeRestricted"] = it }
-
-        if (updates.isEmpty()) {
-            return Result.success(Unit)
-        }
-        updates["updatedAt"] = FieldValue.serverTimestamp()
-
-        return try {
-            requireSignedInOwner(userId)
-            userDocRef(userId).update(updates).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
+    ): Result<Unit> = runCatching {
+        val payload = JSONObject()
+        if (preferredLanguage != null) payload.put("preferred_language", preferredLanguage.name)
+        if (responseStyle != null) payload.put("response_style", responseStyle.name)
+        if (educationModeEnabled != null) payload.put("education_mode_enabled", educationModeEnabled)
+        if (schoolModeRestricted != null) payload.put("school_mode_restricted", schoolModeRestricted)
+        if (payload.length() > 0) {
+            patchProfile(userId, payload)
         }
     }
 
@@ -267,83 +192,119 @@ class FirestoreUserRepository(
         userId: String,
         memoryEnabled: Boolean?,
         memoryInitialized: Boolean?
-    ): Result<Unit> {
-        val path = userDocPath(userId)
-        val updates = mutableMapOf<String, Any>()
-        memoryEnabled?.let { updates["memoryEnabled"] = it }
-        memoryInitialized?.let { updates["memoryInitialized"] = it }
-
-        if (updates.isEmpty()) {
-            return Result.success(Unit)
+    ): Result<Unit> = runCatching {
+        val payload = JSONObject()
+        if (memoryEnabled != null) {
+            payload.put("memory_enabled", memoryEnabled)
         }
-        updates["updatedAt"] = FieldValue.serverTimestamp()
-
-        return try {
-            requireSignedInOwner(userId)
-            userDocRef(userId).update(updates).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
+        if (memoryInitialized != null) {
+            payload.put("memory_initialized", memoryInitialized)
+        }
+        if (payload.length() > 0) {
+            patchProfile(userId, payload)
         }
     }
 
     override suspend fun updateHistoryRetentionPolicy(
         userId: String,
         policy: HistoryRetentionPolicy
-    ): Result<Unit> {
-        val path = userDocPath(userId)
-        return try {
-            requireSignedInOwner(userId)
-            userDocRef(userId).update(
-                mapOf(
-                    "historyRetentionPolicy" to policy.name,
-                    "updatedAt" to FieldValue.serverTimestamp()
+    ): Result<Unit> = runCatching {
+        patchProfile(userId, JSONObject().put("history_retention_policy", policy.name))
+    }
+
+    override suspend fun deleteUserProfile(userId: String): Result<Unit> = runCatching {
+        try {
+            httpClient.postgrestDelete(
+                table = UserProfileConstraints.TABLE_PROFILES,
+                queryParams = listOf("id" to "eq.$userId")
+            )
+        } catch (e: Exception) {
+            handleSupabaseError(
+                error = e,
+                operation = SupabaseOperationType.DELETE,
+                resourcePath = "profiles/$userId",
+                uid = userId
+            )
+        }
+        publishToCache(userId, null)
+    }
+
+    private suspend fun patchProfile(userId: String, payload: JSONObject) {
+        val arr = try {
+            httpClient.postgrestPatch(
+                table = UserProfileConstraints.TABLE_PROFILES,
+                queryParams = listOf("id" to "eq.$userId"),
+                payload = payload
+            )
+        } catch (e: Exception) {
+            handleSupabaseError(
+                error = e,
+                operation = SupabaseOperationType.UPDATE,
+                resourcePath = "profiles/$userId",
+                uid = userId
+            )
+        }
+        if (arr.length() > 0) {
+            publishToCache(userId, parseProfile(arr.getJSONObject(0)))
+        } else {
+            val refreshed = fetchUserProfileRemote(userId)
+            publishToCache(userId, refreshed)
+        }
+    }
+
+    private suspend fun fetchUserProfileRemote(userId: String): UserProfile? {
+        val rows = try {
+            httpClient.postgrestGetArray(
+                table = UserProfileConstraints.TABLE_PROFILES,
+                queryParams = listOf(
+                    "select" to "*",
+                    "id" to "eq.$userId",
+                    "limit" to "1"
                 )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
+            )
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
+            handleSupabaseError(
+                error = e,
+                operation = SupabaseOperationType.GET,
+                resourcePath = "profiles/$userId",
+                uid = userId
+            )
+        }
+        if (rows.length() == 0) return null
+        return parseProfile(rows.getJSONObject(0))
+    }
+
+    private suspend fun publishToCache(userId: String, profile: UserProfile?) {
+        cacheMutex.withLock {
+            profileCache.value = userId to profile
         }
     }
 
-    override suspend fun deleteUserProfile(userId: String): Result<Unit> {
-        val path = userDocPath(userId)
-        return try {
-            requireSignedInOwner(userId)
-            userDocRef(userId).delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, path)
-            Result.failure(e)
+    companion object {
+        internal fun parseProfile(json: JSONObject): UserProfile {
+            return UserProfile(
+                uid = json.optString("id"),
+                displayName = json.optString("display_name", "VELTRIX User"),
+                email = json.optString("email").takeIf { it.isNotBlank() && it != "null" },
+                photoUrl = json.optString("photo_url").takeIf { it.isNotBlank() && it != "null" },
+                preferredLanguage = json.optString("preferred_language", AssistantLanguage.ENGLISH.name),
+                responseStyle = json.optString("response_style", ResponseStyle.BALANCED.name),
+                accountRole = json.optString("account_role", UserProfileConstraints.ROLE_STANDARD),
+                memoryEnabled = json.optBoolean("memory_enabled", true),
+                memoryInitialized = json.optBoolean("memory_initialized", false),
+                educationModeEnabled = json.optBoolean("education_mode_enabled", false),
+                schoolModeRestricted = json.optBoolean("school_mode_restricted", false),
+                historyRetentionPolicy = json.optString("history_retention_policy")
+                    .takeIf { it.isNotBlank() && it != "null" },
+                createdAt = SupabaseHttpClient.parseIsoTimestampMillis(json.optString("created_at")),
+                updatedAt = SupabaseHttpClient.parseIsoTimestampMillis(json.optString("updated_at")),
+                lastSignInAt = SupabaseHttpClient.parseIsoTimestampMillis(json.optString("last_sign_in_at"))
+            )
         }
-    }
 
-    private fun requireSignedInOwner(expectedUserId: String) {
-        val currentUid = auth.currentUser?.uid
-        check(!currentUid.isNullOrBlank()) {
-            "User must be authenticated before accessing Cloud Firestore."
-        }
-        require(currentUid == expectedUserId) {
-            "Authenticated UID does not match requested profile document."
-        }
-    }
-
-    private fun sanitizeDisplayName(raw: String): String {
-        val cleaned = raw.trim()
-            .take(UserProfileConstraints.MAX_DISPLAY_NAME_LENGTH)
-        return cleaned.ifBlank { "VELTRIX User" }
-    }
-
-    private fun sanitizeOptionalString(raw: String?, maxLength: Int): String? {
-        val cleaned = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
-        return cleaned.take(maxLength)
+        private fun sanitizeDisplayName(raw: String): String =
+            raw.trim()
+                .ifBlank { "VELTRIX User" }
+                .take(UserProfileConstraints.MAX_DISPLAY_NAME_LENGTH)
     }
 }

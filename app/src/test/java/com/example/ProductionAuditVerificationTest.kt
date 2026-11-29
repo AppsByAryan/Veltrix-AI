@@ -3,9 +3,7 @@ package com.example
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.example.core.diagnostics.VeltrixDiagnostics
-import com.example.core.firebase.sanitizeEmailForDiagnosticLog
 import com.example.core.memory.MemoryManager
-import com.example.data.auth.AuthHost
 import com.example.data.auth.AuthRepository
 import com.example.data.conversations.ConversationRepository
 import com.example.data.memory.MemoryRepository
@@ -37,7 +35,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -63,10 +60,8 @@ class ProductionAuditVerificationTest {
         email = "aarav.sharma@veltrix.test",
         photoUrl = null,
         isEmailVerified = true,
-        providerId = "google.com"
+        providerId = "email_otp"
     )
-
-    private val fakeHost = object : AuthHost {}
 
     @Before
     fun setUp() {
@@ -79,50 +74,44 @@ class ProductionAuditVerificationTest {
     }
 
     @Test
-    fun `confirmDeleteAccount never wipes Firestore data when recent login re-auth is cancelled`() = runTest {
+    fun `confirmDeleteAccount preserves active session and surfaces error when Supabase deletion fails`() = runTest {
         val repo = AuditFakeAuthRepository(
             initialUser = testUser,
-            recentLoginResult = AuthActionResult.Cancelled
+            deleteResult = AuthActionResult.Failure("Server-side delete-user-account failed")
         )
         val vm = AuthViewModel(repo)
         advanceUntilIdle()
 
-        var firestoreCleanupCalled = false
-        vm.confirmDeleteAccount(fakeHost) {
-            firestoreCleanupCalled = true
-            Result.success(Unit)
-        }
+        vm.confirmDeleteAccount()
         advanceUntilIdle()
 
-        assertFalse("Firestore cleanup must NOT run if re-authentication was cancelled", firestoreCleanupCalled)
-        assertEquals(0, repo.deleteAccountCalls)
+        assertEquals(1, repo.deleteAccountCalls)
         assertTrue(vm.uiState.value.authState is AuthState.Authenticated)
-        assertTrue(vm.uiState.value.infoMessage?.contains("not modified") == true)
+        assertEquals("Server-side delete-user-account failed", vm.uiState.value.errorMessage)
     }
 
     @Test
-    fun `confirmDeleteAccount never wipes Firestore data when recent login re-auth fails`() = runTest {
+    fun `confirmDeleteAccount clears UID ViewModelStore and transitions to Unauthenticated on success`() = runTest {
         val repo = AuditFakeAuthRepository(
             initialUser = testUser,
-            recentLoginResult = AuthActionResult.Failure("Mismatched Google account")
+            deleteResult = AuthActionResult.Success(null)
         )
         val vm = AuthViewModel(repo)
         advanceUntilIdle()
 
-        var firestoreCleanupCalled = false
-        vm.confirmDeleteAccount(fakeHost) {
-            firestoreCleanupCalled = true
-            Result.success(Unit)
-        }
+        val owner = vm.getOrCreateSessionStoreOwner(testUser.uid)
+        val tracked = ViewModelProvider(owner)[TrackedSessionViewModel::class.java]
+
+        vm.confirmDeleteAccount()
         advanceUntilIdle()
 
-        assertFalse("Firestore cleanup must NOT run if re-authentication failed", firestoreCleanupCalled)
-        assertEquals(0, repo.deleteAccountCalls)
-        assertEquals("Mismatched Google account", vm.uiState.value.errorMessage)
+        assertEquals(1, repo.deleteAccountCalls)
+        assertTrue(tracked.wasCleared)
+        assertEquals(AuthState.Unauthenticated, vm.uiState.value.authState)
     }
 
     @Test
-    fun `UserProfileViewModel ensureProfileSynced restarts failed Firestore stream on retry`() = runTest {
+    fun `UserProfileViewModel ensureProfileSynced restarts failed Supabase stream on retry`() = runTest {
         val repo = FlakyUserRepository(testUser)
         val vm = UserProfileViewModel(
             userRepository = repo,
@@ -148,7 +137,7 @@ class ProductionAuditVerificationTest {
     }
 
     @Test
-    fun `MemoryViewModel retryInitialization restarts failed Firestore streams and recovers`() = runTest {
+    fun `MemoryViewModel retryInitialization restarts failed Supabase streams and recovers`() = runTest {
         val userRepo = FlakyUserRepository(testUser)
         val memRepo = FlakyMemoryRepository()
         val manager = MemoryManager(userRepo, memRepo)
@@ -234,27 +223,10 @@ class ProductionAuditVerificationTest {
     }
 
     @Test
-    fun `sanitizeEmailForDiagnosticLog redacts personal email in release builds`() {
-        assertEquals(
-            "aarav.sharma@veltrix.test",
-            sanitizeEmailForDiagnosticLog("aarav.sharma@veltrix.test", isDebugBuild = true)
-        )
-        assertEquals(
-            "***@veltrix.test",
-            sanitizeEmailForDiagnosticLog("aarav.sharma@veltrix.test", isDebugBuild = false)
-        )
-        assertEquals(
-            "[redacted]",
-            sanitizeEmailForDiagnosticLog("not-an-email", isDebugBuild = false)
-        )
-        assertNull(sanitizeEmailForDiagnosticLog(null, isDebugBuild = false))
-    }
-
-    @Test
     fun `VeltrixDiagnostics redacts emails tokens and hashes raw UIDs`() {
-        val rawUid = "firebase_secret_uid_987654321"
+        val rawUid = "supabase_secret_uid_987654321"
         val line = VeltrixDiagnostics.formatLine(
-            event = "google_signin_failed",
+            event = "email_otp_verify_failed",
             uid = rawUid,
             details = "user=alice@example.com token=Bearer eyJhbGciOiJIUzI1NiJ9.abc.def key=AIzaSyDummySecretValue1234567890"
         )
@@ -273,8 +245,7 @@ class ProductionAuditVerificationTest {
         val userB = testUser.copy(uid = "audit_uid_002", displayName = "Meera Patel", email = "meera@veltrix.test")
         val repo = AuditFakeAuthRepository(
             initialUser = testUser,
-            recentLoginResult = AuthActionResult.Success(testUser),
-            switchTarget = userB
+            deleteResult = AuthActionResult.Success(null)
         )
         val vm = AuthViewModel(repo)
         advanceUntilIdle()
@@ -288,7 +259,7 @@ class ProductionAuditVerificationTest {
         assertFalse(trackedVmA.wasCleared)
 
         // Switching to Account B clears Account A's ViewModelStore immediately
-        vm.switchAccount(fakeHost)
+        repo.emitUser(userB)
         advanceUntilIdle()
         assertTrue("Switching accounts must clear Account A's ViewModels & listeners", trackedVmA.wasCleared)
 
@@ -313,36 +284,32 @@ class ProductionAuditVerificationTest {
 
     private class AuditFakeAuthRepository(
         initialUser: AuthenticatedUser?,
-        private val recentLoginResult: AuthActionResult,
-        private val switchTarget: AuthenticatedUser? = null
+        private val deleteResult: AuthActionResult
     ) : AuthRepository {
-        private val state = MutableStateFlow(initialUser)
+        private val state = MutableStateFlow<AuthState>(
+            if (initialUser != null) AuthState.Authenticated(initialUser) else AuthState.Unauthenticated
+        )
         var deleteAccountCalls = 0
 
-        override val authStateFlow: Flow<AuthenticatedUser?> = state
-        override val currentUser: AuthenticatedUser? get() = state.value
+        override val authStateFlow: Flow<AuthState> = state
+        override val currentUser: AuthenticatedUser?
+            get() = (state.value as? AuthState.Authenticated)?.user
 
-        override suspend fun attemptSilentSignIn(host: AuthHost): AuthActionResult = AuthActionResult.Cancelled
-        override suspend fun signInWithGoogle(host: AuthHost): AuthActionResult = AuthActionResult.Cancelled
-        override suspend fun switchAccount(host: AuthHost): AuthActionResult {
-            return if (switchTarget != null) {
-                state.value = switchTarget
-                AuthActionResult.Success(switchTarget)
-            } else {
-                AuthActionResult.Cancelled
-            }
-        }
-        override suspend fun signOut(): Result<Unit> {
-            state.value = null
-            return Result.success(Unit)
+        fun emitUser(user: AuthenticatedUser?) {
+            state.value = if (user != null) AuthState.Authenticated(user) else AuthState.Unauthenticated
         }
 
-        override suspend fun ensureRecentLoginForDeletion(host: AuthHost): AuthActionResult = recentLoginResult
-
-        override suspend fun deleteAccount(host: AuthHost): AuthActionResult {
-            deleteAccountCalls++
-            state.value = null
+        override suspend fun signOut(): AuthActionResult {
+            state.value = AuthState.Unauthenticated
             return AuthActionResult.Success(null)
+        }
+
+        override suspend fun deleteAccount(): AuthActionResult {
+            deleteAccountCalls++
+            if (deleteResult is AuthActionResult.Success) {
+                state.value = AuthState.Unauthenticated
+            }
+            return deleteResult
         }
     }
 
@@ -367,7 +334,7 @@ class ProductionAuditVerificationTest {
 
         override fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
             if (failNextObserve) {
-                throw IllegalStateException("Transient Firestore stream disconnect")
+                throw IllegalStateException("Transient Supabase stream disconnect")
             }
             emit(storedProfile.value)
         }

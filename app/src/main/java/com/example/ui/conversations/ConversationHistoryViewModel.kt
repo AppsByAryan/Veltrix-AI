@@ -5,14 +5,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.diagnostics.VeltrixDiagnostics
-import com.example.core.firebase.extractFirestoreException
-import com.example.core.firebase.friendlyFirestoreErrorMessage
+import com.example.core.supabase.SupabaseApiException
+import com.example.core.supabase.SupabaseClientProvider
+import com.example.core.supabase.friendlySupabaseErrorMessage
 import com.example.data.conversations.ConversationRepository
-import com.example.data.conversations.FirestoreConversationRepository
-import com.example.data.user.FirestoreUserRepository
 import com.example.data.user.UserRepository
-import com.example.domain.model.ActionSafetyLevel
-import com.example.domain.model.AssistantLanguage
 import com.example.domain.model.AuthenticatedUser
 import com.example.domain.model.ConversationEntry
 import com.example.domain.model.ConversationHistoryUiState
@@ -20,7 +17,6 @@ import com.example.domain.model.ConversationRecord
 import com.example.domain.model.ConversationSourceChannel
 import com.example.domain.model.HistoryRetentionPolicy
 import com.example.domain.model.UserProfile
-import com.google.firebase.Timestamp
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -50,9 +46,9 @@ private data class ConversationMutationState(
 )
 
 /**
- * UID-scoped ViewModel managing cross-device Cloud Firestore conversation history,
+ * UID-scoped ViewModel managing cross-device Supabase PostgreSQL conversation history,
  * individual deletion, retention policy enforcement, and strict separation from
- * persistent AI memory (`/users/{uid}/memories`).
+ * persistent AI memory (`public.ai_memories`).
  */
 class ConversationHistoryViewModel(
     private val conversationRepository: ConversationRepository,
@@ -70,10 +66,7 @@ class ConversationHistoryViewModel(
             .flatMapLatest {
                 userRepository.observeUserProfile(authenticatedUser.uid)
                     .catch { error ->
-                        val firestoreError = extractFirestoreException(error)
-                        if (error is CancellationException && firestoreError == null) {
-                            throw error
-                        }
+                        if (error is CancellationException) throw error
                         emit(null)
                     }
             }
@@ -90,20 +83,19 @@ class ConversationHistoryViewModel(
                 conversationRepository.observeConversations(authenticatedUser.uid)
                     .map { records -> ConversationStreamState.Loaded(records) as ConversationStreamState }
                     .catch { error ->
-                        val firestoreError = extractFirestoreException(error)
-                        if (error is CancellationException && firestoreError == null) {
-                            throw error
-                        }
-                        VeltrixDiagnostics.logFirestore(
+                        val wrappedSupabase = error.cause as? SupabaseApiException
+                        if (error is CancellationException && wrappedSupabase == null) throw error
+                        val effectiveError = wrappedSupabase ?: error
+                        VeltrixDiagnostics.logDatabase(
                             event = "conversation_stream_failed",
                             uid = authenticatedUser.uid,
-                            details = "code=${firestoreError?.code?.name ?: error.javaClass.simpleName}",
+                            details = "type=${effectiveError.javaClass.simpleName}",
                             isError = true
                         )
                         emit(
                             ConversationStreamState.Failed(
-                                friendlyFirestoreErrorMessage(
-                                    firestoreError ?: error,
+                                friendlySupabaseErrorMessage(
+                                    effectiveError,
                                     fallback = "Unable to synchronise your conversation history."
                                 )
                             )
@@ -184,18 +176,12 @@ class ConversationHistoryViewModel(
         }
     }
 
-    /**
-     * Records a completed conversation turn.
-     * - When retention policy enables cloud sync (`KEEP_FOREVER`, `DAYS_30`, `DAYS_7`):
-     *   persists to `/users/{uid}/conversations/{conversationId}` for cross-device sync.
-     * - When retention policy is `SESSION_ONLY`:
-     *   keeps the record strictly in memory for the current session with ZERO Firestore writes.
-     */
     fun recordCompletedConversation(
         entry: ConversationEntry,
         sourceChannel: ConversationSourceChannel
     ) {
         val currentPolicy = resolveCurrentPolicy()
+        val nowMs = System.currentTimeMillis()
         if (!currentPolicy.cloudSyncEnabled) {
             val localRecord = ConversationRecord(
                 id = "session_${entry.id.ifBlank { UUID.randomUUID().toString() }}",
@@ -207,8 +193,8 @@ class ConversationHistoryViewModel(
                 safetyClassification = entry.safetyClassification.name,
                 modeTag = entry.modeTag,
                 sourceChannel = sourceChannel.name,
-                createdAt = Timestamp.now(),
-                updatedAt = Timestamp.now()
+                createdAt = nowMs,
+                updatedAt = nowMs
             )
             mutationState.update { state ->
                 state.copy(
@@ -229,8 +215,6 @@ class ConversationHistoryViewModel(
                 modeTag = entry.modeTag,
                 sourceChannel = sourceChannel
             ).onFailure { error ->
-                // Preserve locally for the session so the user never loses their active turn,
-                // while surfacing the cloud sync error transparently.
                 val fallbackRecord = ConversationRecord(
                     id = "local_${entry.id.ifBlank { UUID.randomUUID().toString() }}",
                     uid = authenticatedUser.uid,
@@ -241,13 +225,13 @@ class ConversationHistoryViewModel(
                     safetyClassification = entry.safetyClassification.name,
                     modeTag = entry.modeTag,
                     sourceChannel = sourceChannel.name,
-                    createdAt = Timestamp.now(),
-                    updatedAt = Timestamp.now()
+                    createdAt = nowMs,
+                    updatedAt = nowMs
                 )
                 mutationState.update { state ->
                     state.copy(
                         sessionOnlyRecords = listOf(fallbackRecord) + state.sessionOnlyRecords,
-                        errorMessage = friendlyFirestoreErrorMessage(
+                        errorMessage = friendlySupabaseErrorMessage(
                             error,
                             fallback = "Conversation saved locally for this session; cloud sync failed."
                         )
@@ -257,10 +241,6 @@ class ConversationHistoryViewModel(
         }
     }
 
-    /**
-     * Deletes an individual conversation from Cloud Firestore (or session-only memory)
-     * without affecting persistent AI memory.
-     */
     fun deleteConversation(conversationId: String) {
         val isLocalOnly = mutationState.value.sessionOnlyRecords.any { it.id == conversationId }
         if (isLocalOnly) {
@@ -288,7 +268,7 @@ class ConversationHistoryViewModel(
                     mutationState.update {
                         it.copy(
                             isMutating = false,
-                            errorMessage = friendlyFirestoreErrorMessage(
+                            errorMessage = friendlySupabaseErrorMessage(
                                 error,
                                 fallback = "Could not delete conversation."
                             )
@@ -300,7 +280,7 @@ class ConversationHistoryViewModel(
     }
 
     fun retrySync() {
-        VeltrixDiagnostics.logFirestore(
+        VeltrixDiagnostics.logDatabase(
             event = "conversation_stream_retry",
             uid = authenticatedUser.uid
         )
@@ -308,10 +288,6 @@ class ConversationHistoryViewModel(
         streamRestartTrigger.update { it + 1 }
     }
 
-    /**
-     * Clears all conversation history (both cloud-synced and session-only) without deleting
-     * persistent AI memories. Always clears local session-only records even when offline.
-     */
     fun clearAllConversations() {
         viewModelScope.launch {
             val localCount = mutationState.value.sessionOnlyRecords.size
@@ -366,7 +342,7 @@ class ConversationHistoryViewModel(
                             } else {
                                 null
                             },
-                            errorMessage = friendlyFirestoreErrorMessage(
+                            errorMessage = friendlySupabaseErrorMessage(
                                 error,
                                 fallback = "Could not clear cloud conversation history."
                             )
@@ -377,10 +353,6 @@ class ConversationHistoryViewModel(
         }
     }
 
-    /**
-     * Updates the user's cross-device history retention policy on `/users/{uid}`.
-     * If switching to a time-bounded window (`DAYS_7` or `DAYS_30`), immediately prunes expired records.
-     */
     fun updateRetentionPolicy(policy: HistoryRetentionPolicy) {
         viewModelScope.launch {
             mutationState.update {
@@ -419,7 +391,7 @@ class ConversationHistoryViewModel(
                         it.copy(
                             isMutating = false,
                             pendingRetentionOverride = null,
-                            errorMessage = friendlyFirestoreErrorMessage(
+                            errorMessage = friendlySupabaseErrorMessage(
                                 error,
                                 fallback = "Could not update history retention policy."
                             )
@@ -430,14 +402,8 @@ class ConversationHistoryViewModel(
         }
     }
 
-    /**
-     * Removes all `/users/{uid}/conversations` documents BEFORE permanent Firebase Auth deletion
-     * so no orphaned subcollection records remain.
-     */
-    suspend fun deleteAllConversationsForAccountDeletion(): Result<Int> {
-        mutationState.update { it.copy(sessionOnlyRecords = emptyList()) }
-        return conversationRepository.clearAllConversations(authenticatedUser.uid)
-    }
+    suspend fun deleteAllConversationsForAccountDeletion(): Result<Int> =
+        conversationRepository.clearAllConversations(authenticatedUser.uid)
 
     fun clearStatusMessages() {
         mutationState.update { it.copy(statusMessage = null, errorMessage = null) }
@@ -456,10 +422,10 @@ class ConversationHistoryViewModel(
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                val appContext = context.applicationContext
+                val container = SupabaseClientProvider.get(context.applicationContext)
                 return ConversationHistoryViewModel(
-                    conversationRepository = FirestoreConversationRepository(appContext),
-                    userRepository = FirestoreUserRepository(appContext),
+                    conversationRepository = container.conversationRepository,
+                    userRepository = container.userRepository,
                     authenticatedUser = authenticatedUser
                 ) as T
             }

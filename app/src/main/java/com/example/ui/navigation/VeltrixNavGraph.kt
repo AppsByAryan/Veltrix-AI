@@ -1,8 +1,5 @@
 package com.example.ui.navigation
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -50,10 +47,10 @@ import androidx.navigation.compose.rememberNavController
 import com.example.core.diagnostics.VeltrixDiagnostics
 import com.example.core.memory.MemoryRetrievalStatus
 import com.example.core.network.NetworkConnectivityMonitor
-import com.example.data.auth.ActivityAuthHost
 import com.example.domain.model.AuthState
 import com.example.domain.model.AuthenticatedUser
 import com.example.domain.model.ConversationHistoryUiState
+import com.example.domain.model.EmailAuthStep
 import com.example.domain.model.MemoryUiState
 import com.example.domain.model.UserProfileUiState
 import com.example.domain.model.VeltrixUserSettings
@@ -61,6 +58,7 @@ import com.example.ui.VeltrixViewModel
 import com.example.ui.assistant.VeltrixAiConversationViewModel
 import com.example.ui.auth.AuthUiState
 import com.example.ui.auth.AuthViewModel
+import com.example.ui.auth.EmailAuthViewModel
 import com.example.ui.conversations.ConversationHistoryViewModel
 import com.example.ui.memory.MemoryViewModel
 import com.example.ui.profile.UserProfileViewModel
@@ -68,8 +66,9 @@ import com.example.ui.screens.ArchitectureOverviewScreen
 import com.example.ui.screens.CameraVisionScreen
 import com.example.ui.screens.ConversationHistoryScreen
 import com.example.ui.screens.DeviceInfoScreen
+import com.example.ui.screens.EmailAuthScreen
 import com.example.ui.screens.MemoryManagementScreen
-import com.example.ui.screens.VeltrixAuthScreen
+import com.example.ui.screens.OtpVerificationScreen
 import com.example.ui.screens.VeltrixHomeScreen
 import com.example.ui.screens.VeltrixOnboardingScreen
 import com.example.ui.screens.VeltrixSettingsScreen
@@ -84,7 +83,7 @@ import com.example.ui.vision.CameraVisionViewModel
 object VeltrixRoutes {
     const val ROUTE_SPLASH = "splash"
     const val ROUTE_ONBOARDING = "onboarding"
-    const val ROUTE_AUTH = "google_auth"
+    const val ROUTE_AUTH = "email_auth"
     const val ROUTE_HOME = "home_assistant"
     const val ROUTE_CONVERSATION_HISTORY = "conversation_history"
     const val ROUTE_MEMORY_MANAGEMENT = "memory_management"
@@ -141,7 +140,7 @@ private val topLevelDestinations = listOf(
 )
 
 /**
- * Root composition enforcing Splash -> Onboarding -> Mandatory Google Sign-In Gate ->
+ * Root composition enforcing Splash -> Onboarding -> Passwordless Email OTP Gate ->
  * UID-keyed Authenticated VELTRIX Workspace.
  */
 @Composable
@@ -149,11 +148,15 @@ fun VeltrixAppRoot(
     authViewModel: AuthViewModel,
     userSettings: VeltrixUserSettings,
     onCompleteOnboarding: () -> Unit,
-    startOnSplash: Boolean = true
+    startOnSplash: Boolean = true,
+    emailAuthViewModel: EmailAuthViewModel? = null
 ) {
-    val authUiState by authViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() }
+    val resolvedEmailAuthViewModel: EmailAuthViewModel = emailAuthViewModel ?: viewModel(
+        factory = EmailAuthViewModel.provideFactory(context.applicationContext)
+    )
+    val authUiState by authViewModel.uiState.collectAsStateWithLifecycle()
+    val emailAuthUiState by resolvedEmailAuthViewModel.uiState.collectAsStateWithLifecycle()
 
     var splashCompleted by rememberSaveable { mutableStateOf(!startOnSplash) }
     var replayingOnboarding by rememberSaveable { mutableStateOf(false) }
@@ -179,7 +182,7 @@ fun VeltrixAppRoot(
                 is AuthState.Authenticated -> {
                     // Provide a dedicated UID-scoped ViewModelStoreOwner owned by AuthViewModel:
                     // survives screen rotation while signed in, and immediately clears all user
-                    // ViewModels (detaching Firestore listeners & releasing voice resources) on
+                    // ViewModels (detaching Supabase streams & releasing voice resources) on
                     // sign-out or account switch.
                     val sessionStoreOwner = remember(authState.user.uid) {
                         authViewModel.getOrCreateSessionStoreOwner(authState.user.uid)
@@ -242,37 +245,18 @@ fun VeltrixAppRoot(
                             cameraVisionViewModel = cameraVisionViewModel,
                             sentinelSecurityViewModel = sentinelSecurityViewModel,
                             onSwitchAccount = {
-                                activity?.let { authViewModel.switchAccount(ActivityAuthHost(it)) }
+                                resolvedEmailAuthViewModel.resetFlow()
+                                authViewModel.signOut()
                             },
-                            onSignOut = authViewModel::signOut,
+                            onSignOut = {
+                                resolvedEmailAuthViewModel.resetFlow()
+                                authViewModel.signOut()
+                            },
                             onRequestDeleteAccount = authViewModel::requestDeleteAccount,
                             onDismissDeleteAccountDialog = authViewModel::dismissDeleteAccountDialog,
                             onConfirmDeleteAccount = {
-                                activity?.let {
-                                    authViewModel.confirmDeleteAccount(
-                                        host = ActivityAuthHost(it),
-                                        onBeforeAuthDelete = {
-                                            val historyCleanup =
-                                                conversationHistoryViewModel.deleteAllConversationsForAccountDeletion()
-                                            if (historyCleanup.isFailure) {
-                                                Result.failure(
-                                                    historyCleanup.exceptionOrNull()
-                                                        ?: IllegalStateException("Failed to remove synced conversation history.")
-                                                )
-                                            } else {
-                                                val memCleanup = memoryViewModel.deleteAllMemoriesForAccountDeletion()
-                                                if (memCleanup.isFailure) {
-                                                    Result.failure(
-                                                        memCleanup.exceptionOrNull()
-                                                            ?: IllegalStateException("Failed to remove saved AI memories.")
-                                                    )
-                                                } else {
-                                                    userProfileViewModel.deleteCloudProfile()
-                                                }
-                                            }
-                                        }
-                                    )
-                                }
+                                resolvedEmailAuthViewModel.resetFlow()
+                                authViewModel.confirmDeleteAccount()
                             },
                             onDismissAuthMessages = authViewModel::clearMessages,
                             onReplayOnboarding = { replayingOnboarding = true }
@@ -282,16 +266,32 @@ fun VeltrixAppRoot(
                 }
 
                 AuthState.Loading, AuthState.Unauthenticated -> {
-                    VeltrixAuthScreen(
-                        authUiState = authUiState,
-                        onAttemptSilentSignIn = {
-                            activity?.let { authViewModel.attemptSilentSignInIfNeeded(ActivityAuthHost(it)) }
-                        },
-                        onSignInWithGoogle = {
-                            activity?.let { authViewModel.signInWithGoogle(ActivityAuthHost(it)) }
-                        },
-                        onDismissMessages = authViewModel::clearMessages
-                    )
+                    when (emailAuthUiState.step) {
+                        EmailAuthStep.EMAIL_ENTRY -> {
+                            EmailAuthScreen(
+                                uiState = emailAuthUiState,
+                                globalAuthError = authUiState.errorMessage,
+                                globalAuthInfo = authUiState.infoMessage,
+                                onEmailChanged = resolvedEmailAuthViewModel::onEmailChanged,
+                                onSendOtp = resolvedEmailAuthViewModel::sendOtp,
+                                onDismissMessages = {
+                                    resolvedEmailAuthViewModel.dismissMessages()
+                                    authViewModel.clearMessages()
+                                }
+                            )
+                        }
+
+                        EmailAuthStep.OTP_VERIFICATION -> {
+                            OtpVerificationScreen(
+                                uiState = emailAuthUiState,
+                                onOtpChanged = resolvedEmailAuthViewModel::onOtpChanged,
+                                onVerifyOtp = resolvedEmailAuthViewModel::verifyOtp,
+                                onResendOtp = resolvedEmailAuthViewModel::resendOtp,
+                                onChangeEmail = resolvedEmailAuthViewModel::changeEmail,
+                                onDismissMessages = resolvedEmailAuthViewModel::dismissMessages
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -337,7 +337,7 @@ private fun VeltrixAuthenticatedWorkspace(
     val visionUiState by cameraVisionViewModel.uiState.collectAsStateWithLifecycle()
     val sentinelUiState by sentinelSecurityViewModel.uiState.collectAsStateWithLifecycle()
 
-    // Automatically recover any Firestore streams that entered an Error state while offline
+    // Automatically recover any Supabase streams that entered an Error state while offline
     // as soon as real Android connectivity returns.
     var hadOfflineTransition by remember { mutableStateOf(false) }
     LaunchedEffect(isOnline) {
@@ -808,10 +808,4 @@ private fun VeltrixAuthenticatedWorkspace(
             }
         }
     }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }

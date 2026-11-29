@@ -5,12 +5,12 @@ import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.example.core.ai.FirebaseVeltrixAiClient
+import com.example.core.ai.DirectGeminiAiClient
 import com.example.core.ai.VeltrixAiClient
 import com.example.core.ai.VeltrixPromptBuilder
 import com.example.core.diagnostics.VeltrixDiagnostics
 import com.example.core.memory.MemoryContextRetriever
-import com.example.data.memory.FirestoreMemoryRepository
+import com.example.core.supabase.SupabaseClientProvider
 import com.example.domain.model.ActionSafetyLevel
 import com.example.domain.model.AuthenticatedUser
 import com.example.domain.model.ConversationEntry
@@ -47,8 +47,8 @@ data class CameraVisionUiState(
 )
 
 /**
- * UID-scoped coordinator for CameraX live preview vision analysis via Firebase AI Logic
- * (`gemini-3.8-flash`) with 3-tier Action Safety Guard and concise memory context.
+ * UID-scoped coordinator for CameraX live preview vision analysis via Direct Gemini API
+ * (`gemini-2.5-flash`) with 3-tier Action Safety Guard and concise memory context.
  */
 class CameraVisionViewModel(
     private val aiClient: VeltrixAiClient,
@@ -256,10 +256,9 @@ class CameraVisionViewModel(
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                val appContext = context.applicationContext
-                val memoryRepository = FirestoreMemoryRepository(appContext)
-                val retriever = MemoryContextRetriever(memoryRepository)
-                val aiClient = FirebaseVeltrixAiClient()
+                val container = SupabaseClientProvider.get(context.applicationContext)
+                val retriever = MemoryContextRetriever(container.memoryRepository)
+                val aiClient = DirectGeminiAiClient(container.httpClient)
                 return CameraVisionViewModel(
                     aiClient = aiClient,
                     memoryContextRetriever = retriever,

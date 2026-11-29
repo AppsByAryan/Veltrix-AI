@@ -7,8 +7,8 @@ import com.example.domain.model.ResponseStyle
 import com.example.domain.model.UserProfile
 import com.example.domain.model.UserProfileConstraints
 import com.example.domain.model.UserProfileUiState
+import com.example.core.supabase.SupabaseApiException
 import com.example.ui.profile.UserProfileViewModel
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -136,7 +136,7 @@ class UserProfileViewModelTest {
         assertNotNull(afterBlank.errorMessage)
         assertEquals(0, fakeRepo.updateNameCallCount)
 
-        // Valid display name updates Firestore profile
+        // Valid display name updates Supabase profile
         vm.updateDisplayName("Dr. Aarav Sharma")
         advanceUntilIdle()
         val afterValid = vm.uiState.value as UserProfileUiState.Ready
@@ -148,7 +148,7 @@ class UserProfileViewModelTest {
     }
 
     @Test
-    fun `updates response style, language, and education toggles in Firestore`() = runTest {
+    fun `updates response style, language, and education toggles in Supabase`() = runTest {
         val vm = UserProfileViewModel(fakeRepo, alice)
         val collectorJob = launch { vm.uiState.collect() }
         advanceUntilIdle()
@@ -169,14 +169,15 @@ class UserProfileViewModelTest {
     }
 
     @Test
-    fun `two-tier Flow unwrapping catches CancellationException wrapping FirebaseFirestoreException`() = runTest {
+    fun `two-tier Flow unwrapping catches CancellationException wrapping SupabaseApiException`() = runTest {
         val wrappedPermissionError = CancellationException(
-            "Listener cancelled by permission error"
+            "Stream cancelled by row-level security error"
         ).apply {
             initCause(
-                FirebaseFirestoreException(
-                    "Missing or insufficient permissions.",
-                    FirebaseFirestoreException.Code.PERMISSION_DENIED
+                SupabaseApiException(
+                    statusCode = 403,
+                    reason = "PERMISSION_DENIED",
+                    message = "Row-level security policy violation"
                 )
             )
         }
@@ -188,7 +189,7 @@ class UserProfileViewModelTest {
 
         val state = vm.uiState.value
         assertTrue("Expected Error state, got $state", state is UserProfileUiState.Error)
-        assertTrue((state as UserProfileUiState.Error).message.contains("security rules", ignoreCase = true))
+        assertTrue((state as UserProfileUiState.Error).message.contains("row-level security", ignoreCase = true))
 
         collectorJob.cancel()
     }

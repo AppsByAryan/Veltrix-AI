@@ -5,9 +5,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.diagnostics.VeltrixDiagnostics
-import com.example.core.firebase.extractFirestoreException
-import com.example.core.firebase.friendlyFirestoreErrorMessage
-import com.example.data.user.FirestoreUserRepository
+import com.example.core.supabase.SupabaseApiException
+import com.example.core.supabase.SupabaseClientProvider
+import com.example.core.supabase.friendlySupabaseErrorMessage
 import com.example.data.user.UserRepository
 import com.example.domain.model.AssistantLanguage
 import com.example.domain.model.AuthenticatedUser
@@ -44,11 +44,7 @@ private sealed interface ProfileSnapshotStream {
 }
 
 /**
- * UID-scoped ViewModel managing real-time Cloud Firestore user profile sync,
- * preference updates, and pre-deletion cloud profile cleanup.
- *
- * Scoped via key(uid) + viewModel(key = uid) in VeltrixNavGraph so account switches
- * tear down and recreate listeners cleanly.
+ * UID-scoped ViewModel managing Supabase PostgreSQL user profile sync and preference updates.
  */
 class UserProfileViewModel(
     private val userRepository: UserRepository,
@@ -61,9 +57,6 @@ class UserProfileViewModel(
     private val mutationStatus = MutableStateFlow(ProfileMutationStatus())
     private val streamRestartTrigger = MutableStateFlow(0)
 
-    // Two-tier Flow error unwrapping: CancellationException wrapping FirebaseFirestoreException
-    // is caught and converted to Failed state rather than crashing Compose collection.
-    // flatMapLatest ensures tapping Retry Sync genuinely restarts a failed Firestore listener.
     @OptIn(ExperimentalCoroutinesApi::class)
     private val snapshotStream: StateFlow<ProfileSnapshotStream> =
         streamRestartTrigger
@@ -71,21 +64,20 @@ class UserProfileViewModel(
                 userRepository.observeUserProfile(authenticatedUser.uid)
                     .map { profile -> ProfileSnapshotStream.Loaded(profile) as ProfileSnapshotStream }
                     .catch { error ->
-                        val firestoreError = extractFirestoreException(error)
-                        if (error is CancellationException && firestoreError == null) {
-                            throw error
-                        }
-                        VeltrixDiagnostics.logFirestore(
+                        val wrappedSupabase = error.cause as? SupabaseApiException
+                        if (error is CancellationException && wrappedSupabase == null) throw error
+                        val effectiveError = wrappedSupabase ?: error
+                        VeltrixDiagnostics.logDatabase(
                             event = "profile_stream_failed",
                             uid = authenticatedUser.uid,
-                            details = "code=${firestoreError?.code?.name ?: error.javaClass.simpleName}",
+                            details = "type=${effectiveError.javaClass.simpleName}",
                             isError = true
                         )
                         emit(
                             ProfileSnapshotStream.Failed(
-                                friendlyFirestoreErrorMessage(
-                                    firestoreError ?: error,
-                                    fallback = "Unable to stream your Cloud Firestore profile."
+                                friendlySupabaseErrorMessage(
+                                    effectiveError,
+                                    fallback = "Unable to load your VELTRIX cloud profile."
                                 )
                             )
                         )
@@ -138,7 +130,7 @@ class UserProfileViewModel(
 
     fun ensureProfileSynced() {
         if (snapshotStream.value is ProfileSnapshotStream.Failed) {
-            VeltrixDiagnostics.logFirestore(
+            VeltrixDiagnostics.logDatabase(
                 event = "profile_stream_retry",
                 uid = authenticatedUser.uid
             )
@@ -169,9 +161,9 @@ class UserProfileViewModel(
                     }
                 },
                 onFailure = { error ->
-                    val message = friendlyFirestoreErrorMessage(
+                    val message = friendlySupabaseErrorMessage(
                         error,
-                        fallback = "Unable to initialize your Cloud Firestore profile."
+                        fallback = "Unable to initialize your VELTRIX cloud profile."
                     )
                     mutationStatus.update {
                         it.copy(
@@ -213,7 +205,7 @@ class UserProfileViewModel(
                     mutationStatus.update {
                         it.copy(
                             isSaving = false,
-                            errorMessage = friendlyFirestoreErrorMessage(error, "Could not update display name.")
+                            errorMessage = friendlySupabaseErrorMessage(error, "Could not update display name.")
                         )
                     }
                 }
@@ -240,7 +232,7 @@ class UserProfileViewModel(
                     mutationStatus.update {
                         it.copy(
                             isSaving = false,
-                            errorMessage = friendlyFirestoreErrorMessage(error, "Could not sync response style.")
+                            errorMessage = friendlySupabaseErrorMessage(error, "Could not sync response style.")
                         )
                     }
                 }
@@ -256,7 +248,7 @@ class UserProfileViewModel(
             ).onFailure { error ->
                 mutationStatus.update {
                     it.copy(
-                        errorMessage = friendlyFirestoreErrorMessage(error, "Could not sync language preference.")
+                        errorMessage = friendlySupabaseErrorMessage(error, "Could not sync language preference.")
                     )
                 }
             }
@@ -271,7 +263,7 @@ class UserProfileViewModel(
             ).onFailure { error ->
                 mutationStatus.update {
                     it.copy(
-                        errorMessage = friendlyFirestoreErrorMessage(error, "Could not sync Education Mode.")
+                        errorMessage = friendlySupabaseErrorMessage(error, "Could not sync Education Mode.")
                     )
                 }
             }
@@ -286,7 +278,7 @@ class UserProfileViewModel(
             ).onFailure { error ->
                 mutationStatus.update {
                     it.copy(
-                        errorMessage = friendlyFirestoreErrorMessage(error, "Could not sync School Mode.")
+                        errorMessage = friendlySupabaseErrorMessage(error, "Could not sync School Mode.")
                     )
                 }
             }
@@ -301,38 +293,15 @@ class UserProfileViewModel(
             ).onFailure { error ->
                 mutationStatus.update {
                     it.copy(
-                        errorMessage = friendlyFirestoreErrorMessage(error, "Could not sync history retention setting.")
+                        errorMessage = friendlySupabaseErrorMessage(error, "Could not sync history retention setting.")
                     )
                 }
             }
         }
     }
 
-    /**
-     * Deletes the signed-in user's /users/{uid} Cloud Firestore profile document BEFORE
-     * FirebaseAuth deletes the auth account (while request.auth.uid is still valid).
-     */
-    suspend fun deleteCloudProfile(): Result<Unit> {
-        mutationStatus.update { it.copy(isSaving = true, errorMessage = null, feedbackMessage = null) }
-        val result = userRepository.deleteUserProfile(authenticatedUser.uid)
-        result.fold(
-            onSuccess = {
-                mutationStatus.update { it.copy(isSaving = false) }
-            },
-            onFailure = { error ->
-                mutationStatus.update {
-                    it.copy(
-                        isSaving = false,
-                        errorMessage = friendlyFirestoreErrorMessage(
-                            error,
-                            "Could not remove your cloud profile before account deletion."
-                        )
-                    )
-                }
-            }
-        )
-        return result
-    }
+    suspend fun deleteCloudProfile(): Result<Unit> =
+        userRepository.deleteUserProfile(authenticatedUser.uid)
 
     fun clearMessages() {
         mutationStatus.update { it.copy(feedbackMessage = null, errorMessage = null) }
@@ -348,8 +317,9 @@ class UserProfileViewModel(
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                val container = SupabaseClientProvider.get(context.applicationContext)
                 return UserProfileViewModel(
-                    userRepository = FirestoreUserRepository(context.applicationContext),
+                    userRepository = container.userRepository,
                     authenticatedUser = authenticatedUser,
                     initialLanguage = initialLanguage,
                     initialEducationMode = initialEducationMode,

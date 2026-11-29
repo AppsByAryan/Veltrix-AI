@@ -22,10 +22,8 @@ import com.example.domain.model.ResponseStyle
 import com.example.domain.model.UserProfile
 import com.example.ui.conversations.ConversationHistoryViewModel
 import com.example.ui.screens.ConversationHistoryScreen
+import com.example.core.supabase.SupabaseApiException
 import com.example.ui.theme.VeltrixTheme
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.FirebaseFirestoreException
-import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -182,8 +180,8 @@ class ConversationHistoryTest {
     @Test
     fun `updating retention policy to DAYS_7 syncs profile and immediately prunes expired records`() = runTest {
         val nowMs = System.currentTimeMillis()
-        val tenDaysAgo = Timestamp(Date(nowMs - 10L * 24L * 60L * 60L * 1000L))
-        val oneDayAgo = Timestamp(Date(nowMs - 1L * 24L * 60L * 60L * 1000L))
+        val tenDaysAgo = nowMs - 10L * 24L * 60L * 60L * 1000L
+        val oneDayAgo = nowMs - 1L * 24L * 60L * 60L * 1000L
 
         fakeConvRepo.seed(
             ConversationRecord(
@@ -234,12 +232,13 @@ class ConversationHistoryTest {
     }
 
     @Test
-    fun `two-tier Flow error unwrapping converts Firestore permission errors into Error UI state`() = runTest {
-        fakeConvRepo.streamError = CancellationException("Denied by rules").apply {
+    fun `two-tier Flow error unwrapping converts Supabase permission errors into Error UI state`() = runTest {
+        fakeConvRepo.streamError = CancellationException("Denied by RLS").apply {
             initCause(
-                FirebaseFirestoreException(
-                    "Missing or insufficient permissions.",
-                    FirebaseFirestoreException.Code.PERMISSION_DENIED
+                SupabaseApiException(
+                    statusCode = 403,
+                    reason = "PERMISSION_DENIED",
+                    message = "Row-level security policy violation"
                 )
             )
         }
@@ -250,7 +249,7 @@ class ConversationHistoryTest {
 
         val state = vm.uiState.value
         assertTrue("Expected Error state, got $state", state is ConversationHistoryUiState.Error)
-        assertTrue((state as ConversationHistoryUiState.Error).message.contains("security rules", ignoreCase = true))
+        assertTrue((state as ConversationHistoryUiState.Error).message.contains("row-level security", ignoreCase = true))
 
         job.cancel()
     }
@@ -409,7 +408,7 @@ class ConversationHistoryTest {
             sourceChannel: ConversationSourceChannel
         ): Result<ConversationRecord> {
             saveCallCount++
-            val now = Timestamp.now()
+            val now = System.currentTimeMillis()
             val record = ConversationRecord(
                 id = "cloud_conv_${nextId++}",
                 uid = userId,
@@ -449,7 +448,7 @@ class ConversationHistoryTest {
             val cutoffMillis = nowEpochMillis - retentionDays.toLong() * 24L * 60L * 60L * 1000L
             val before = stored.size
             stored.removeAll { record ->
-                val createdMs = record.createdAt?.toDate()?.time ?: nowEpochMillis
+                val createdMs = record.createdAt ?: nowEpochMillis
                 createdMs < cutoffMillis
             }
             val removed = before - stored.size

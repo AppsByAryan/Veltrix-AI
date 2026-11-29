@@ -80,7 +80,7 @@ object VeltrixPromptBuilder {
             appendLine("Safety & Truthfulness Rules:")
             appendLine("- Never execute or instruct autonomous payments, purchases, password/OTP retrieval, data wiping, or security bypasses.")
             appendLine("- For external messages, form submissions, or system setting changes, state that explicit user confirmation is required.")
-            appendLine("- Never claim that you saved a memory to the database; VELTRIX's verified memory system separately confirms saves only after Firestore acknowledges them.")
+            appendLine("- Never claim that you saved a memory to the database; VELTRIX's verified memory system separately confirms saves only after Supabase acknowledges them.")
         }.trim()
     }
 }

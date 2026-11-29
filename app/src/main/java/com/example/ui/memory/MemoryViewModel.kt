@@ -5,16 +5,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.diagnostics.VeltrixDiagnostics
-import com.example.core.firebase.extractFirestoreException
-import com.example.core.firebase.friendlyFirestoreErrorMessage
 import com.example.core.memory.MemoryManager
-import com.example.data.memory.FirestoreMemoryRepository
+import com.example.core.supabase.SupabaseApiException
+import com.example.core.supabase.SupabaseClientProvider
+import com.example.core.supabase.friendlySupabaseErrorMessage
 import com.example.data.preferences.VeltrixPreferencesRepository
-import com.example.data.user.FirestoreUserRepository
 import com.example.data.user.UserRepository
 import com.example.domain.model.AuthenticatedUser
 import com.example.domain.model.MemoryCandidate
 import com.example.domain.model.MemoryCategory
+import com.example.domain.model.MemoryConstraints
 import com.example.domain.model.MemoryItem
 import com.example.domain.model.MemorySaveOutcome
 import com.example.domain.model.MemorySource
@@ -56,8 +56,8 @@ private sealed interface MemoryListStream {
 }
 
 /**
- * UID-scoped ViewModel orchestrating Stage 3 Automatic AI Memory Initialisation on Google Sign-In,
- * cross-device Firestore synchronisation, Memory On/Off control, and safe candidate extraction.
+ * UID-scoped ViewModel orchestrating Automatic AI Memory Initialisation on Email OTP sign-in,
+ * cross-device Supabase PostgreSQL sync, Memory On/Off control, and safe candidate extraction.
  */
 class MemoryViewModel(
     private val memoryManager: MemoryManager,
@@ -87,14 +87,13 @@ class MemoryViewModel(
                 userRepository.observeUserProfile(authenticatedUser.uid)
                     .map { profile -> MemoryProfileStream.Loaded(profile) as MemoryProfileStream }
                     .catch { error ->
-                        val firestoreError = extractFirestoreException(error)
-                        if (error is CancellationException && firestoreError == null) {
-                            throw error
-                        }
+                        val wrappedSupabase = error.cause as? SupabaseApiException
+                        if (error is CancellationException && wrappedSupabase == null) throw error
+                        val effectiveError = wrappedSupabase ?: error
                         emit(
                             MemoryProfileStream.Failed(
-                                friendlyFirestoreErrorMessage(
-                                    firestoreError ?: error,
+                                friendlySupabaseErrorMessage(
+                                    effectiveError,
                                     fallback = "Unable to observe memory settings from your cloud profile."
                                 )
                             )
@@ -114,20 +113,19 @@ class MemoryViewModel(
                 memoryManager.observeUserMemories(authenticatedUser.uid)
                     .map { items -> MemoryListStream.Loaded(items) as MemoryListStream }
                     .catch { error ->
-                        val firestoreError = extractFirestoreException(error)
-                        if (error is CancellationException && firestoreError == null) {
-                            throw error
-                        }
-                        VeltrixDiagnostics.logFirestore(
+                        val wrappedSupabase = error.cause as? SupabaseApiException
+                        if (error is CancellationException && wrappedSupabase == null) throw error
+                        val effectiveError = wrappedSupabase ?: error
+                        VeltrixDiagnostics.logDatabase(
                             event = "memory_list_stream_failed",
                             uid = authenticatedUser.uid,
-                            details = "code=${firestoreError?.code?.name ?: error.javaClass.simpleName}",
+                            details = "type=${effectiveError.javaClass.simpleName}",
                             isError = true
                         )
                         emit(
                             MemoryListStream.Failed(
-                                friendlyFirestoreErrorMessage(
-                                    firestoreError ?: error,
+                                friendlySupabaseErrorMessage(
+                                    effectiveError,
                                     fallback = "Unable to sync your saved AI memories."
                                 )
                             )
@@ -196,7 +194,7 @@ class MemoryViewModel(
             latestProfile == null
 
         if (needsStreamRestart) {
-            VeltrixDiagnostics.logFirestore(
+            VeltrixDiagnostics.logDatabase(
                 event = "memory_streams_retry",
                 uid = authenticatedUser.uid
             )
@@ -216,7 +214,7 @@ class MemoryViewModel(
         localStatus.update { it.copy(isWorking = true, initError = null, errorMessage = null) }
         memoryManager.initializeMemoryProfileForUser(authenticatedUser, profile).fold(
             onSuccess = { report ->
-                VeltrixDiagnostics.logFirestore(
+                VeltrixDiagnostics.logDatabase(
                     event = "memory_auto_init_succeeded",
                     uid = authenticatedUser.uid,
                     details = "newlyInitialized=${report.newlyInitialized}"
@@ -235,13 +233,13 @@ class MemoryViewModel(
             },
             onFailure = { error ->
                 hasTriggeredAutoInit = false
-                VeltrixDiagnostics.logFirestore(
+                VeltrixDiagnostics.logDatabase(
                     event = "memory_auto_init_failed",
                     uid = authenticatedUser.uid,
                     details = "type=${error.javaClass.simpleName}",
                     isError = true
                 )
-                val msg = friendlyFirestoreErrorMessage(
+                val msg = friendlySupabaseErrorMessage(
                     error,
                     fallback = "Could not initialise your personal AI memory profile."
                 )
@@ -276,7 +274,7 @@ class MemoryViewModel(
                     localStatus.update {
                         it.copy(
                             isWorking = false,
-                            errorMessage = friendlyFirestoreErrorMessage(
+                            errorMessage = friendlySupabaseErrorMessage(
                                 error,
                                 fallback = "Unable to update AI Memory setting."
                             )
@@ -287,10 +285,6 @@ class MemoryViewModel(
         }
     }
 
-    /**
-     * Evaluates a user-submitted prompt for explicit, useful non-sensitive preferences/goals
-     * and persists them only if Memory is enabled and Firestore confirms the write.
-     */
     fun processUserMessageForMemory(userMessage: String) {
         val ready = uiState.value as? MemoryUiState.Ready ?: return
         if (!ready.memoryEnabled) return
@@ -323,9 +317,9 @@ class MemoryViewModel(
                     onFailure = { error ->
                         localStatus.update {
                             it.copy(
-                                errorMessage = friendlyFirestoreErrorMessage(
+                                errorMessage = friendlySupabaseErrorMessage(
                                     error,
-                                    fallback = "Could not confirm memory save with Cloud Firestore."
+                                    fallback = "Could not confirm memory save with Supabase."
                                 )
                             )
                         }
@@ -361,10 +355,6 @@ class MemoryViewModel(
         }
     }
 
-    /**
-     * Adds an explicit user-authored memory when Memory is enabled.
-     * Respects Memory On/Off, runs sensitive-data filtering, and confirms via Cloud Firestore.
-     */
     fun addManualMemory(
         category: MemoryCategory,
         content: String,
@@ -382,10 +372,10 @@ class MemoryViewModel(
         }
 
         val trimmed = content.trim()
-        if (trimmed.length < com.example.domain.model.MemoryConstraints.MIN_CONTENT_LENGTH) {
+        if (trimmed.length < MemoryConstraints.MIN_CONTENT_LENGTH) {
             localStatus.update {
                 it.copy(
-                    errorMessage = "Please enter at least ${com.example.domain.model.MemoryConstraints.MIN_CONTENT_LENGTH} characters.",
+                    errorMessage = "Please enter at least ${MemoryConstraints.MIN_CONTENT_LENGTH} characters.",
                     statusMessage = null
                 )
             }
@@ -439,9 +429,9 @@ class MemoryViewModel(
                     localStatus.update {
                         it.copy(
                             isWorking = false,
-                            errorMessage = friendlyFirestoreErrorMessage(
+                            errorMessage = friendlySupabaseErrorMessage(
                                 error,
-                                fallback = "Could not save memory to Cloud Firestore."
+                                fallback = "Could not save memory to Supabase."
                             )
                         )
                     }
@@ -450,9 +440,6 @@ class MemoryViewModel(
         }
     }
 
-    /**
-     * Edits an existing saved memory after enforcing safety filtering and Firestore confirmation.
-     */
     fun editMemory(
         existing: MemoryItem,
         newCategory: MemoryCategory,
@@ -492,7 +479,7 @@ class MemoryViewModel(
                     localStatus.update {
                         it.copy(
                             isWorking = false,
-                            errorMessage = friendlyFirestoreErrorMessage(
+                            errorMessage = friendlySupabaseErrorMessage(
                                 error,
                                 fallback = "Could not update saved memory."
                             )
@@ -503,9 +490,6 @@ class MemoryViewModel(
         }
     }
 
-    /**
-     * Toggles priority pinning for a saved memory item.
-     */
     fun togglePinMemory(existing: MemoryItem) {
         val nextPinned = !existing.pinned
         viewModelScope.launch {
@@ -533,7 +517,7 @@ class MemoryViewModel(
                     localStatus.update {
                         it.copy(
                             isWorking = false,
-                            errorMessage = friendlyFirestoreErrorMessage(
+                            errorMessage = friendlySupabaseErrorMessage(
                                 error,
                                 fallback = "Could not update memory pin state."
                             )
@@ -544,9 +528,6 @@ class MemoryViewModel(
         }
     }
 
-    /**
-     * Deletes a single saved memory from Cloud Firestore without affecting conversation history.
-     */
     fun deleteMemory(memoryId: String) {
         viewModelScope.launch {
             localStatus.update { it.copy(isWorking = true, errorMessage = null, statusMessage = null) }
@@ -563,7 +544,7 @@ class MemoryViewModel(
                     localStatus.update {
                         it.copy(
                             isWorking = false,
-                            errorMessage = friendlyFirestoreErrorMessage(
+                            errorMessage = friendlySupabaseErrorMessage(
                                 error,
                                 fallback = "Could not delete memory."
                             )
@@ -574,9 +555,6 @@ class MemoryViewModel(
         }
     }
 
-    /**
-     * Permanently clears all saved AI memories for the user while leaving conversation history untouched.
-     */
     fun clearAllMemories() {
         viewModelScope.launch {
             localStatus.update { it.copy(isWorking = true, errorMessage = null, statusMessage = null) }
@@ -597,7 +575,7 @@ class MemoryViewModel(
                     localStatus.update {
                         it.copy(
                             isWorking = false,
-                            errorMessage = friendlyFirestoreErrorMessage(
+                            errorMessage = friendlySupabaseErrorMessage(
                                 error,
                                 fallback = "Could not clear saved memories."
                             )
@@ -615,15 +593,11 @@ class MemoryViewModel(
         }
     }
 
+    suspend fun deleteAllMemoriesForAccountDeletion(): Result<Int> =
+        memoryManager.clearAllMemories(authenticatedUser.uid)
+
     fun clearStatusMessages() {
         localStatus.update { it.copy(statusMessage = null, errorMessage = null) }
-    }
-
-    /**
-     * Deletes all Cloud Firestore memory documents for this user prior to Firebase Auth deletion.
-     */
-    suspend fun deleteAllMemoriesForAccountDeletion(): Result<Int> {
-        return memoryManager.clearAllMemories(authenticatedUser.uid)
     }
 
     companion object {
@@ -634,13 +608,12 @@ class MemoryViewModel(
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 val appContext = context.applicationContext
-                val userRepository = FirestoreUserRepository(appContext)
-                val memoryRepository = FirestoreMemoryRepository(appContext)
-                val memoryManager = MemoryManager(userRepository, memoryRepository)
+                val container = SupabaseClientProvider.get(appContext)
+                val memoryManager = MemoryManager(container.userRepository, container.memoryRepository)
                 val prefs = VeltrixPreferencesRepository(appContext)
                 return MemoryViewModel(
                     memoryManager = memoryManager,
-                    userRepository = userRepository,
+                    userRepository = container.userRepository,
                     authenticatedUser = authenticatedUser,
                     noticeDismissedFlow = prefs.memoryNoticeDismissedFlow(authenticatedUser.uid),
                     onPersistNoticeDismissed = { uid, dismissed ->

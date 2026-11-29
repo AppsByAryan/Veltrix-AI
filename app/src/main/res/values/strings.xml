@@ -33,22 +33,40 @@
     <string name="empty_conversations_title">No Recent Sessions</string>
     <string name="empty_conversations_subtitle">Start a voice preview or type a prompt below to test the VELTRIX Phase 1 Foundation engine.</string>
 
-    <!-- Stage 1: Google Sign-In & Account Management -->
+    <!-- Passwordless Email OTP Authentication -->
+    <string name="email_auth_heading">Welcome to VELTRIX</string>
+    <string name="email_auth_subtitle">Your intelligence, securely connected.</string>
+    <string name="email_auth_field_label">Email address</string>
+    <string name="email_auth_field_placeholder">you@example.com</string>
+    <string name="email_auth_send_otp">Send OTP</string>
+    <string name="email_auth_sending_otp">Sending code…</string>
+    <string name="email_auth_security_badge">PASSWORDLESS EMAIL OTP • SUPABASE AUTH</string>
+    <string name="email_auth_privacy_note">VELTRIX verifies your email using a single-use 6-digit code generated securely on Supabase Edge Functions and establishes a persistent UID-isolated session.</string>
+
+    <string name="otp_verify_heading">Verify your email</string>
+    <string name="otp_verify_subtitle">Enter the 6-digit verification code sent to</string>
+    <string name="otp_verify_button">Verify &amp; Continue</string>
+    <string name="otp_verifying_label">Verifying code…</string>
+    <string name="otp_resend_button">Resend OTP</string>
+    <string name="otp_resend_countdown">Resend OTP in %1$s</string>
+    <string name="otp_change_email">Change email</string>
+    <string name="otp_expiry_hint">Code expires in 5 minutes and can only be used once.</string>
+
+    <!-- Account Management -->
     <string name="auth_title">Sign in to VELTRIX</string>
-    <string name="auth_subtitle">Connect your Google account for secure Firebase identity, cross-device sync, and personalised AI memory.</string>
-    <string name="auth_sign_in_google">Sign in with Google</string>
+    <string name="auth_subtitle">Sign in passwordlessly with Email OTP for secure Supabase identity, cross-device sync, and personalised AI memory.</string>
     <string name="auth_signing_in">Signing in…</string>
     <string name="auth_switch_account">Switch Account</string>
     <string name="auth_sign_out">Sign Out</string>
     <string name="auth_delete_account">Delete Account</string>
-    <string name="auth_memory_notice">When you sign in, VELTRIX uses your Firebase UID to isolate your personal profile and will save useful context to personalise future conversations — always under your control.</string>
-    <string name="auth_security_notice">Protected by Android Credential Manager, Firebase Authentication, and App Check. VELTRIX never accesses your Google password or stores OAuth tokens.</string>
+    <string name="auth_memory_notice">When you sign in, VELTRIX uses your Supabase user ID with PostgreSQL Row Level Security to isolate your personal profile and save useful context — always under your control.</string>
+    <string name="auth_security_notice">Protected by Supabase Authentication, Edge Functions, and PostgreSQL Row Level Security. VELTRIX never stores passwords or raw verification codes.</string>
     <string name="auth_delete_confirm_title">Delete VELTRIX Account?</string>
-    <string name="auth_delete_confirm_body">This permanently removes your Cloud Firestore profile document and Firebase Authentication account for VELTRIX, and clears your active session on this device. You may be asked to verify your Google account before deletion completes.</string>
+    <string name="auth_delete_confirm_body">This permanently removes your Supabase cloud profile, saved AI memories, conversation history, settings, and authentication account for VELTRIX, and clears your active session on this device.</string>
     <string name="auth_delete_confirm_action">Delete Permanently</string>
     <string name="auth_cancel">Cancel</string>
 
-    <!-- Stage 2: Cloud Firestore User Profiles & Security -->
+    <!-- Stage 2: Supabase Cloud User Profiles & Security -->
     <string name="profile_cloud_synced">Cloud Profile Synced</string>
     <string name="profile_cloud_syncing">Syncing Cloud Profile…</string>
     <string name="profile_cloud_error_title">Cloud Profile Sync Interrupted</string>
@@ -56,7 +74,7 @@
     <string name="profile_display_name_label">Preferred Display Name</string>
     <string name="profile_save_name">Save Name</string>
     <string name="profile_response_style_title">Cloud Response Style</string>
-    <string name="profile_security_footer">Secured by UID-isolated Cloud Firestore rules (request.auth.uid == userId). Other accounts cannot read, list, or modify your profile.</string>
+    <string name="profile_security_footer">Secured by UID-isolated PostgreSQL Row Level Security (auth.uid() = id). Other accounts cannot read, list, or modify your profile.</string>
 
     <!-- Stage 3: Automatic AI Memory Initialisation -->
     <string name="memory_notice_title">Personal AI Memory Activated</string>
@@ -65,9 +83,9 @@
     <string name="memory_notice_manage">Memory Settings</string>
     <string name="memory_section_title">AUTOMATIC AI MEMORY • CROSS-DEVICE SYNC</string>
     <string name="memory_toggle_title">Persistent AI Memory</string>
-    <string name="memory_toggle_subtitle">Automatically initialised on Google Sign-In. Turning Memory off stops new saves and retrieval without deleting your saved memories.</string>
+    <string name="memory_toggle_subtitle">Automatically initialised on Email OTP sign-in. Turning Memory off stops new saves and retrieval without deleting your saved memories.</string>
     <string name="memory_syncing_label">Initialising personal memory profile…</string>
-    <string name="memory_stage6_hint">Full inspect, edit, individual delete, and clear-all memory controls will be expanded in Stage 6.</string>
+    <string name="memory_stage6_hint">Full inspect, edit, individual delete, and clear-all memory controls are available in Memory Management.</string>
 
     <!-- Stage 4: Persistent Memory & Gemini / Voice Integration -->
     <string name="action_start_voice_conversation">Start Voice Conversation</string>

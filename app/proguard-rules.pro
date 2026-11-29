@@ -20,8 +20,7 @@
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
 
-# Preserve Cloud Firestore POJO domain models and @DocumentId / @PropertyName annotations
-# so R8 minification never breaks doc.toObject(...) deserialization in release builds.
+# Preserve VELTRIX domain models for JSON serialization/deserialization in release builds.
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
 -keep class com.example.domain.model.** { *; }
 -keepclassmembers class com.example.domain.model.** {

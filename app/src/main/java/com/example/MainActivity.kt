@@ -13,7 +13,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.core.firebase.configureAppCheck
 import com.example.data.preferences.VeltrixPreferencesRepository
 import com.example.domain.model.ThemePreference
 import com.example.domain.model.VeltrixUserSettings
@@ -25,10 +24,6 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // STEP 1: Configure Firebase App Check with launch intent before UI, ViewModels,
-        // or any Firebase SDK operations.
-        configureAppCheck(this, intent)
 
         enableEdgeToEdge()
         setContent {

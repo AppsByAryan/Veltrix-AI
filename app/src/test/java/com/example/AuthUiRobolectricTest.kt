@@ -10,9 +10,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.example.domain.model.AuthState
 import com.example.domain.model.AuthenticatedUser
+import com.example.domain.model.EmailAuthStep
 import com.example.domain.model.VeltrixUserSettings
 import com.example.ui.auth.AuthUiState
-import com.example.ui.screens.VeltrixAuthScreen
+import com.example.ui.auth.EmailAuthUiState
+import com.example.ui.screens.EmailAuthScreen
+import com.example.ui.screens.OtpVerificationScreen
 import com.example.ui.screens.VeltrixSettingsScreen
 import com.example.ui.theme.VeltrixTheme
 import org.junit.Assert.assertEquals
@@ -30,74 +33,74 @@ class AuthUiRobolectricTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun `VeltrixAuthScreen displays Google Sign-In button and handles click`() {
-        var signInClicks = 0
-        var silentCalls = 0
+    fun `EmailAuthScreen displays error banner and Send OTP button cleanly`() {
+        var sendClicks = 0
 
         composeTestRule.setContent {
             VeltrixTheme(darkTheme = true) {
-                VeltrixAuthScreen(
-                    authUiState = AuthUiState(
-                        authState = AuthState.Unauthenticated,
-                        isBusy = false,
+                EmailAuthScreen(
+                    uiState = EmailAuthUiState(
+                        email = "priya@veltrix.test",
+                        isSendingOtp = false,
                         errorMessage = "Previous attempt failed"
                     ),
-                    onAttemptSilentSignIn = { silentCalls++ },
-                    onSignInWithGoogle = { signInClicks++ },
+                    onEmailChanged = {},
+                    onSendOtp = { sendClicks++ },
                     onDismissMessages = {}
                 )
             }
         }
 
         composeTestRule.waitForIdle()
-        assertEquals(1, silentCalls)
-
-        composeTestRule.onNodeWithTag("auth_error_banner")
+        composeTestRule.onNodeWithTag("email_auth_error_banner")
             .performScrollTo()
             .assertIsDisplayed()
 
-        composeTestRule.onNodeWithTag("google_sign_in_button")
+        composeTestRule.onNodeWithTag("send_otp_button")
             .performScrollTo()
             .assertIsDisplayed()
             .assertIsEnabled()
             .performClick()
 
         composeTestRule.waitForIdle()
-        assertEquals(1, signInClicks)
+        assertEquals(1, sendClicks)
     }
 
     @Test
-    fun `VeltrixAuthScreen disables button while signing in`() {
+    fun `OtpVerificationScreen disables Verify button while verifying OTP`() {
         composeTestRule.setContent {
             VeltrixTheme(darkTheme = true) {
-                VeltrixAuthScreen(
-                    authUiState = AuthUiState(
-                        authState = AuthState.Unauthenticated,
-                        isBusy = true
+                OtpVerificationScreen(
+                    uiState = EmailAuthUiState(
+                        step = EmailAuthStep.OTP_VERIFICATION,
+                        email = "priya@veltrix.test",
+                        otpCode = "482913",
+                        isVerifyingOtp = true
                     ),
-                    onAttemptSilentSignIn = {},
-                    onSignInWithGoogle = {},
+                    onOtpChanged = {},
+                    onVerifyOtp = {},
+                    onResendOtp = {},
+                    onChangeEmail = {},
                     onDismissMessages = {}
                 )
             }
         }
 
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("google_sign_in_button")
+        composeTestRule.onNodeWithTag("verify_otp_button")
             .performScrollTo()
             .assertIsDisplayed()
             .assertIsNotEnabled()
-        composeTestRule.onNodeWithTag("google_sign_in_loading", useUnmergedTree = true)
-            .assertIsDisplayed()
     }
 
     @Test
-    fun `VeltrixSettingsScreen renders signed-in user identity and delete confirmation`() {
+    fun `VeltrixSettingsScreen renders signed-in Supabase Email OTP identity and delete confirmation`() {
         val signedInUser = AuthenticatedUser(
-            uid = "firebase-uid-999",
+            uid = "supabase-uid-999",
             displayName = "Priya Verma",
             email = "priya.verma@veltrix.test",
-            photoUrl = null
+            photoUrl = null,
+            providerId = "email_otp"
         )
         var signOutClicks = 0
         var switchClicks = 0

@@ -1,29 +1,24 @@
 package com.example.domain.model
 
 import androidx.annotation.Keep
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * Schema bounds aligned 1:1 with firestore.rules and firebase-blueprint.json
- * for /users/{userId}/conversations/{conversationId}.
+ * Schema bounds aligned 1:1 with supabase/migrations/001_veltrix_schema.sql (`public.conversations`).
  */
 object ConversationConstraints {
-    const val SUBCOLLECTION_CONVERSATIONS = "conversations"
+    const val TABLE_CONVERSATIONS = "conversations"
     const val MAX_TITLE_LENGTH = 160
     const val MAX_USER_PROMPT_LENGTH = 4000
     const val MAX_ASSISTANT_RESPONSE_LENGTH = 8000
     const val MAX_MODE_TAG_LENGTH = 80
-    const val DEFAULT_QUERY_LIMIT = 100L
+    const val DEFAULT_QUERY_LIMIT = 100
 }
 
 /**
- * Cross-device conversation history retention preference stored on /users/{userId}.
+ * Cross-device conversation history retention preference stored on `public.profiles`.
  *
  * Strictly governs conversation history ONLY — never alters or deletes persistent AI memory.
  */
@@ -59,7 +54,7 @@ enum class HistoryRetentionPolicy(
     );
 
     companion object {
-        fun fromFirestoreValue(raw: String?): HistoryRetentionPolicy =
+        fun fromStorageValue(raw: String?): HistoryRetentionPolicy =
             entries.firstOrNull { it.name == raw } ?: DAYS_30
     }
 }
@@ -69,30 +64,28 @@ enum class ConversationSourceChannel(val label: String) {
     VOICE("Voice");
 
     companion object {
-        fun fromFirestoreValue(raw: String?): ConversationSourceChannel =
+        fun fromStorageValue(raw: String?): ConversationSourceChannel =
             entries.firstOrNull { it.name == raw } ?: TEXT
     }
 }
 
 /**
- * Cloud Firestore conversation history record stored at /users/{userId}/conversations/{conversationId}.
- *
- * Kept strictly separate from /users/{userId}/memories/{memoryId}.
+ * Supabase PostgreSQL conversation history record in `public.conversations` (RLS `auth.uid() = user_id`).
+ * Kept strictly separate from `public.ai_memories`.
  */
 @Keep
-@IgnoreExtraProperties
 data class ConversationRecord(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val uid: String = "",
     val title: String = "",
     val userPrompt: String = "",
     val assistantResponse: String = "",
     val language: String = AssistantLanguage.ENGLISH.name,
     val safetyClassification: String = ActionSafetyLevel.LOW_RISK.name,
-    val modeTag: String = "Gemini 3.8",
+    val modeTag: String = "Gemini 2.5",
     val sourceChannel: String = ConversationSourceChannel.TEXT.name,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null
 ) {
     val resolvedLanguage: AssistantLanguage
         get() = parseAssistantLanguage(language)
@@ -102,10 +95,11 @@ data class ConversationRecord(
             ?: ActionSafetyLevel.LOW_RISK
 
     val resolvedChannel: ConversationSourceChannel
-        get() = ConversationSourceChannel.fromFirestoreValue(sourceChannel)
+        get() = ConversationSourceChannel.fromStorageValue(sourceChannel)
 
     fun formattedTimestampLabel(): String {
-        val date = createdAt?.toDate() ?: return "Synced"
+        val epochMs = createdAt ?: return "Synced"
+        val date = Date(epochMs)
         val now = Date()
         val sameDay = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(date) ==
             SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(now)

@@ -14,10 +14,10 @@ import org.robolectric.annotation.Config
 class ExampleRobolectricTest {
 
     @Test
-    fun `app metadata and Firebase resources are configured`() {
+    fun `app metadata and core auth strings are configured`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assertEquals("VELTRIX", context.getString(R.string.app_name))
-        assertTrue(context.getString(R.string.default_web_client_id).isNotBlank())
-        assertTrue(context.getString(R.string.firestore_database_id).isNotBlank())
+        assertTrue(context.getString(R.string.email_auth_heading).isNotBlank())
+        assertTrue(context.getString(R.string.otp_verify_heading).isNotBlank())
     }
 }

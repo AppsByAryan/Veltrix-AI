@@ -2,7 +2,7 @@ package com.example
 
 import android.graphics.Bitmap
 import com.example.core.ai.AiChatTurn
-import com.example.core.ai.FirebaseVeltrixAiClient
+import com.example.core.ai.DirectGeminiAiClient
 import com.example.core.ai.VeltrixAiClient
 import com.example.core.memory.MemoryContextRetriever
 import com.example.core.memory.MemoryManager
@@ -75,11 +75,11 @@ class LiveVoiceTranscribeAndVisionTest {
     }
 
     @Test
-    fun configuredGeminiModelIdsMatchRequestedSpecifications() {
-        assertEquals("gemini-3.8-live", FirebaseVeltrixAiClient.MODEL_LIVE_CONVERSATION)
-        assertEquals("gemini-3.5-transcribe", FirebaseVeltrixAiClient.MODEL_AUDIO_TRANSCRIBE)
-        assertEquals("gemini-3.8-flash", FirebaseVeltrixAiClient.MODEL_CONVERSATION)
-        assertEquals("gemini-3.5-flash-lite", FirebaseVeltrixAiClient.MODEL_MEMORY_EXTRACTOR)
+    fun configuredGeminiModelIdsMatchDirectGeminiSpecifications() {
+        assertEquals("gemini-2.5-flash-native-audio-preview-12-2025", DirectGeminiAiClient.MODEL_LIVE_CONVERSATION)
+        assertEquals("gemini-2.5-flash", DirectGeminiAiClient.MODEL_AUDIO_TRANSCRIBE)
+        assertEquals("gemini-2.5-flash", DirectGeminiAiClient.MODEL_CONVERSATION)
+        assertEquals("gemini-2.5-flash-lite", DirectGeminiAiClient.MODEL_MEMORY_EXTRACTOR)
     }
 
     @Test
@@ -295,7 +295,7 @@ class LiveVoiceTranscribeAndVisionTest {
     @Test
     fun scaleBitmapForVision_downscalesLargeBitmapsPreservingAspectRatio() {
         val large = Bitmap.createBitmap(2560, 1280, Bitmap.Config.ARGB_8888)
-        val scaled = FirebaseVeltrixAiClient.scaleBitmapForVision(large, maxDimensionPx = 1280)
+        val scaled = DirectGeminiAiClient.scaleBitmapForVision(large, maxDimensionPx = 1280)
         assertEquals(1280, scaled.width)
         assertEquals(640, scaled.height)
         if (!large.isRecycled) large.recycle()

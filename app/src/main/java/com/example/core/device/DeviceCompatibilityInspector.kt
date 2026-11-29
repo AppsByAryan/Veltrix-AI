@@ -106,12 +106,12 @@ class DeviceCompatibilityInspector(private val context: Context) {
     fun getPhaseArchitectureRegistry(): List<ArchitectureModuleStatus> = listOf(
         ArchitectureModuleStatus(
             phaseNumber = 1,
-            phaseTitle = "Stage 1 — Google Authentication & App Check",
-            moduleName = "Credential Manager, Firebase Auth & App Check Guard",
-            packageBoundary = "com.example.data.auth / com.example.core.firebase / com.example.ui.auth",
+            phaseTitle = "Stage 1 — Passwordless Email OTP Authentication",
+            moduleName = "Supabase Auth, Edge Functions & Session Store",
+            packageBoundary = "com.example.data.auth / com.example.core.supabase / com.example.ui.auth",
             statusLabel = "ACTIVE • VERIFIED",
             isActiveInPhase1 = true,
-            technicalSummary = "Google Sign-In via Android Credential Manager (GetSignInWithGoogleOption), silent startup sign-in, Firebase UID identity, account switching, sign-out, re-authenticated deletion, and Firebase App Check."
+            technicalSummary = "Passwordless 6-digit Email OTP issued and verified by Supabase Edge Functions with salted PBKDF2-SHA256 hashing, rate limiting, automatic token refresh, and cascading account deletion."
         ),
         ArchitectureModuleStatus(
             phaseNumber = 1,
@@ -133,12 +133,12 @@ class DeviceCompatibilityInspector(private val context: Context) {
         ),
         ArchitectureModuleStatus(
             phaseNumber = 2,
-            phaseTitle = "Stage 2 — Firestore User Profiles & Security Rules",
-            moduleName = "UserRepository, UserProfileViewModel & Hardened Rules",
-            packageBoundary = "com.example.data.user / com.example.ui.profile / firestore.rules",
+            phaseTitle = "Stage 2 — Supabase PostgreSQL Profiles & Strict RLS",
+            moduleName = "UserRepository, UserProfileViewModel & Postgres RLS",
+            packageBoundary = "com.example.data.user / com.example.ui.profile / supabase/migrations",
             statusLabel = "ACTIVE • VERIFIED",
             isActiveInPhase1 = true,
-            technicalSummary = "Named-database Cloud Firestore profiles at /users/{uid}, default-deny zero-trust rules, real-time preference sync, structured error logging, and pre-deletion cleanup."
+            technicalSummary = "Row-Level Security isolated PostgreSQL profiles in public.profiles and public.user_settings, automatic profile provisioning, preference sync, and privacy-safe diagnostic logging."
         ),
         ArchitectureModuleStatus(
             phaseNumber = 3,
@@ -147,16 +147,16 @@ class DeviceCompatibilityInspector(private val context: Context) {
             packageBoundary = "com.example.data.memory / com.example.core.memory / com.example.ui.memory",
             statusLabel = "ACTIVE • VERIFIED",
             isActiveInPhase1 = true,
-            technicalSummary = "Automatic memory activation on Google Sign-In, returning-user preservation without duplicates, credential/PII safety filter, and cross-device Firestore sync at /users/{uid}/memories."
+            technicalSummary = "Automatic memory activation on Email OTP sign-in, returning-user preservation without duplicates, credential/PII safety filter, and cross-device Supabase sync in public.ai_memories."
         ),
         ArchitectureModuleStatus(
             phaseNumber = 4,
-            phaseTitle = "Stage 4 — Gemini & Live Memory Context",
-            moduleName = "Firebase AI Logic + Memory Context Injection",
+            phaseTitle = "Stage 4 — Direct Gemini API & Live Voice",
+            moduleName = "Direct Gemini Proxy + Ephemeral Live WebSocket",
             packageBoundary = "com.example.core.ai / com.example.core.voice / com.example.ui.assistant",
             statusLabel = "ACTIVE • VERIFIED",
             isActiveInPhase1 = true,
-            technicalSummary = "Concise memory retrieval before conversations, streaming Gemini 3.8 Flash responses, live voice with barge-in interruption, Firestore-confirmed memory writes, and resilient fallback."
+            technicalSummary = "Concise memory retrieval before conversations, streaming Gemini 2.5 Flash responses via authenticated Edge Function proxy, Gemini Live bidirectional voice with barge-in, and CameraX multimodal vision."
         ),
         ArchitectureModuleStatus(
             phaseNumber = 5,
@@ -165,7 +165,7 @@ class DeviceCompatibilityInspector(private val context: Context) {
             packageBoundary = "com.example.data.conversations / com.example.ui.conversations",
             statusLabel = "ACTIVE • VERIFIED",
             isActiveInPhase1 = true,
-            technicalSummary = "UID-isolated Cloud Firestore conversation history at /users/{uid}/conversations, strictly separated from AI memory, with cross-device sync, search, individual deletion, and retention policies."
+            technicalSummary = "UID-isolated Supabase PostgreSQL conversation history in public.conversations, strictly separated from AI memory, with cross-device sync, search, individual deletion, and retention policies."
         ),
         ArchitectureModuleStatus(
             phaseNumber = 6,
@@ -178,12 +178,12 @@ class DeviceCompatibilityInspector(private val context: Context) {
         ),
         ArchitectureModuleStatus(
             phaseNumber = 7,
-            phaseTitle = "Stage 7 — End-to-End Verification & Production Readiness",
-            moduleName = "Full Regression Audit, Rules & Release Verification",
-            packageBoundary = "app/src/test / firestore.rules / app/proguard-rules.pro",
+            phaseTitle = "Stage 7 — Sentinel AI & Security Verification",
+            moduleName = "Sentinel Security Subsystem & End-to-End Verification",
+            packageBoundary = ":sentinel-core / app/src/test / supabase/test",
             statusLabel = "ACTIVE • VERIFIED",
             isActiveInPhase1 = true,
-            technicalSummary = "End-to-end regression suite, zero-trust Firestore rules verification, ProGuard Firestore POJO rules, Play policy permission audit, and full APK compilation check."
+            technicalSummary = "Modular Sentinel AI security scoring engine and scanners, strict Postgres RLS policies, OTP security test suite, Play policy permission audit, and full APK compilation check."
         )
     )
 }

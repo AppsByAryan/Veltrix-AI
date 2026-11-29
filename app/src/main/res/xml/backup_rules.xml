@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <!-- Exclude local authentication/token shared preferences and DataStore caches from Auto Backup.
-         User profile, AI memory, and conversation history sync securely via authenticated Cloud Firestore. -->
+    <!-- Exclude local Supabase session tokens (datastore/veltrix_supabase_session.preferences_pb) and DataStore caches from Auto Backup.
+         User profile, AI memory, and conversation history sync securely via authenticated Supabase PostgreSQL with Row Level Security. -->
     <exclude domain="sharedpref" path="." />
     <exclude domain="file" path="datastore/" />
     <exclude domain="database" path="." />

@@ -83,7 +83,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
-import com.example.core.ai.FirebaseVeltrixAiClient
+import com.example.core.ai.DirectGeminiAiClient
 import com.example.core.diagnostics.VeltrixDiagnostics
 import com.example.domain.model.ActionSafetyLevel
 import com.example.domain.model.DeviceCapabilitySnapshot
@@ -929,7 +929,7 @@ private fun imageProxyToRotatedBitmap(image: ImageProxy): Bitmap {
 }
 
 private fun bitmapToCompactJpeg(bitmap: Bitmap): ByteArray {
-    val scaled = FirebaseVeltrixAiClient.scaleBitmapForVision(bitmap, maxDimensionPx = 768)
+    val scaled = DirectGeminiAiClient.scaleBitmapForVision(bitmap, maxDimensionPx = 768)
     val stream = ByteArrayOutputStream()
     scaled.compress(Bitmap.CompressFormat.JPEG, 78, stream)
     if (scaled !== bitmap && !scaled.isRecycled) {

@@ -26,7 +26,6 @@ import com.example.domain.model.UserProfile
 import com.example.ui.memory.MemoryViewModel
 import com.example.ui.screens.MemoryManagementScreen
 import com.example.ui.theme.VeltrixTheme
-import com.google.firebase.Timestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -162,7 +161,7 @@ class MemoryManagementStage6Test {
         assertEquals("Studying linear algebra", afterBlocked.memories.first().content)
         assertNotNull("Expected safety rejection message", afterBlocked.errorMessage)
 
-        // Valid edit -> confirmed in Firestore
+        // Valid edit -> confirmed in Supabase
         vm.editMemory(
             existing = existing,
             newCategory = MemoryCategory.EDUCATIONAL_GOAL,
@@ -242,7 +241,7 @@ class MemoryManagementStage6Test {
                 normalizedKey = "project:study_planner",
                 source = MemorySource.USER_EXPLICIT.name,
                 pinned = true,
-                updatedAt = Timestamp.now()
+                updatedAt = System.currentTimeMillis()
             ),
             MemoryItem(
                 id = "m2",
@@ -252,7 +251,7 @@ class MemoryManagementStage6Test {
                 normalizedKey = "preference:hinglish_examples",
                 source = MemorySource.CONVERSATION.name,
                 pinned = false,
-                updatedAt = Timestamp.now()
+                updatedAt = System.currentTimeMillis()
             )
         )
 
@@ -453,8 +452,8 @@ class MemoryManagementStage6Test {
                 source = source.name,
                 confidence = confidence,
                 pinned = pinned,
-                createdAt = Timestamp.now(),
-                updatedAt = Timestamp.now()
+                createdAt = System.currentTimeMillis(),
+                updatedAt = System.currentTimeMillis()
             )
             items.removeAll { it.id == id }
             items.add(0, created)
@@ -480,7 +479,7 @@ class MemoryManagementStage6Test {
                 normalizedKey = normalizedKey,
                 confidence = confidence ?: existing.confidence,
                 pinned = pinned ?: existing.pinned,
-                updatedAt = Timestamp.now()
+                updatedAt = System.currentTimeMillis()
             )
             stream.value = items.toList()
             return Result.success(Unit)

@@ -8,28 +8,28 @@ import java.security.MessageDigest
  *
  * Strictly enforces:
  * - Zero personal information (no emails, display names, phone numbers, raw UIDs, or photo URLs).
- * - Zero credentials or tokens (strips API keys, JWTs, Bearer tokens, OAuth secrets).
+ * - Zero credentials or tokens (strips API keys, JWTs, Bearer tokens, Supabase keys).
  * - Zero user conversation content (never logs prompts, transcripts, replies, or memory text).
  *
  * Filter all VELTRIX runtime diagnostics on a physical phone via:
- *   adb logcat -s VELTRIX_AUTH VELTRIX_FIRESTORE VELTRIX_GEMINI VELTRIX_VOICE VELTRIX_NET FirestoreError AppCheckInit
+ *   adb logcat -s VELTRIX_AUTH VELTRIX_SUPABASE VELTRIX_GEMINI VELTRIX_VOICE VELTRIX_NET SupabaseError
  */
 object VeltrixDiagnostics {
 
     const val TAG_AUTH = "VELTRIX_AUTH"
-    const val TAG_FIRESTORE = "VELTRIX_FIRESTORE"
+    const val TAG_SUPABASE = "VELTRIX_SUPABASE"
     const val TAG_GEMINI = "VELTRIX_GEMINI"
     const val TAG_VOICE = "VELTRIX_VOICE"
     const val TAG_NET = "VELTRIX_NET"
 
     private val EMAIL_REGEX = Regex("[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}")
     private val SECRET_REGEX = Regex(
-        "(?:AIza[0-9A-Za-z\\-_]{16,}|sk-[A-Za-z0-9]{12,}|ghp_[A-Za-z0-9]{16,}|eyJ[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+|Bearer\\s+[A-Za-z0-9._~+/=\\-]+)",
+        "(?:AIza[0-9A-Za-z\\-_]{16,}|sk-[A-Za-z0-9]{12,}|re_[A-Za-z0-9]{12,}|sbp_[A-Za-z0-9]{12,}|ghp_[A-Za-z0-9]{16,}|eyJ[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+|Bearer\\s+[A-Za-z0-9._~+/=\\-]+)",
         RegexOption.IGNORE_CASE
     )
 
     /**
-     * Converts a Firebase UID into a deterministic, non-reversible 8-hex-character tag
+     * Converts a Supabase user UUID into a deterministic, non-reversible 8-hex-character tag
      * (e.g., "uid#9f2c4a1e") so account isolation and switching can be verified in Logcat
      * without exposing the raw UID or personal account details.
      */
@@ -60,9 +60,9 @@ object VeltrixDiagnostics {
         emit(TAG_AUTH, message, isError)
     }
 
-    fun logFirestore(event: String, uid: String? = null, details: String = "", isError: Boolean = false) {
+    fun logDatabase(event: String, uid: String? = null, details: String = "", isError: Boolean = false) {
         val message = formatLine(event, uid, details)
-        emit(TAG_FIRESTORE, message, isError)
+        emit(TAG_SUPABASE, message, isError)
     }
 
     fun logGemini(event: String, uid: String? = null, details: String = "", isError: Boolean = false) {

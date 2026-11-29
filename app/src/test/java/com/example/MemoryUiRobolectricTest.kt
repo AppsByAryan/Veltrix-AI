@@ -36,7 +36,7 @@ class MemoryUiRobolectricTest {
     val composeTestRule = createComposeRule()
 
     private val signedInUser = AuthenticatedUser(
-        uid = "firebase-uid-stage3",
+        uid = "supabase-uid-stage3",
         displayName = "Aarav Sharma",
         email = "aarav@veltrix.test",
         photoUrl = null

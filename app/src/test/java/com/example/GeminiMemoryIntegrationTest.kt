@@ -1,7 +1,7 @@
 package com.example
 
 import com.example.core.ai.AiChatTurn
-import com.example.core.ai.FirebaseVeltrixAiClient
+import com.example.core.ai.DirectGeminiAiClient
 import com.example.core.ai.VeltrixAiClient
 import com.example.core.memory.MemoryContextRetriever
 import com.example.core.memory.MemoryManager
@@ -99,7 +99,7 @@ class GeminiMemoryIntegrationTest {
 
     @Test
     fun `MemoryContextRetriever ranks pinned and query-relevant memories and caps size instead of dumping DB`() = runTest {
-        // Seed 20 memories in Firestore
+        // Seed 20 memories in Supabase
         fakeMemoryRepo.seed(
             MemoryItem(
                 id = "mem-pinned",
@@ -178,13 +178,13 @@ class GeminiMemoryIntegrationTest {
     }
 
     @Test
-    fun `Firestore memory failure degrades gracefully without breaking text or voice conversations`() = runTest {
-        fakeMemoryRepo.failGetOnce = IOException("Firestore offline")
+    fun `Supabase memory failure degrades gracefully without breaking text or voice conversations`() = runTest {
+        fakeMemoryRepo.failGetOnce = IOException("Supabase offline")
         fakeAiClient.replyChunks = listOf("Sure Priya, ", "here is your answer without cloud memory.")
 
         val vm = createViewModel()
 
-        // 1. Voice session starts even when Firestore memory retrieval fails
+        // 1. Voice session starts even when Supabase memory retrieval fails
         vm.toggleVoiceSession(
             hasMicPermission = true,
             userProfile = testProfile,
@@ -210,7 +210,7 @@ class GeminiMemoryIntegrationTest {
     }
 
     @Test
-    fun `streams Gemini response with concise memory context and confirms memory save only after Firestore succeeds`() = runTest {
+    fun `streams Gemini response with concise memory context and confirms memory save only after Supabase succeeds`() = runTest {
         val existing = MemoryItem(
             id = "mem-style",
             uid = testUser.uid,
@@ -249,11 +249,11 @@ class GeminiMemoryIntegrationTest {
         assertEquals(1, vm.uiState.value.activeMemoryContextCount)
         assertEquals(1, vm.uiState.value.recentConversations.size)
         assertEquals(1, fakeMemoryRepo.touchedMemoryIds.size)
-        // Verify Firestore confirmed the save before showing notice
+        // Verify Supabase confirmed the save before showing notice
         assertNotNull(vm.uiState.value.confirmedMemorySaveNotice)
         assertTrue(fakeMemoryRepo.stored.any { it.content.contains("solar rover", ignoreCase = true) })
 
-        // Now verify truthfulness when Firestore write FAILS: must NEVER claim saved!
+        // Now verify truthfulness when Supabase write FAILS: must NEVER claim saved!
         vm.dismissConfirmedMemoryNotice()
         fakeMemoryRepo.failCreate = IOException("Write failed")
         fakeAiClient.extractedCandidates = listOf(
@@ -276,7 +276,7 @@ class GeminiMemoryIntegrationTest {
         advanceUntilIdle()
 
         assertNull(
-            "VELTRIX must never claim a memory was saved when Firestore fails",
+            "VELTRIX must never claim a memory was saved when Supabase fails",
             vm.uiState.value.confirmedMemorySaveNotice
         )
     }
@@ -319,13 +319,13 @@ class GeminiMemoryIntegrationTest {
         )
         advanceUntilIdle()
 
-        assertTrue("Sensitive secret must never reach Firestore", fakeMemoryRepo.stored.isEmpty())
+        assertTrue("Sensitive secret must never reach Supabase", fakeMemoryRepo.stored.isEmpty())
         assertNull(vm.uiState.value.confirmedMemorySaveNotice)
     }
 
     @Test
     fun `transparently surfaces real Gemini errors instead of fabricating mock replies`() = runTest {
-        fakeAiClient.streamFailure = IllegalStateException("App Check attestation failed (403)")
+        fakeAiClient.streamFailure = IllegalStateException("Supabase gemini-proxy authorization failed (403)")
         val vm = createViewModel()
 
         vm.submitPrompt(
@@ -396,13 +396,13 @@ class GeminiMemoryIntegrationTest {
             }
         """.trimIndent()
 
-        val parsed = FirebaseVeltrixAiClient.parseStructuredMemoryJson(validJson)
+        val parsed = DirectGeminiAiClient.parseStructuredMemoryJson(validJson)
         assertEquals(1, parsed.size)
         assertEquals(MemoryCategory.EDUCATIONAL_GOAL, parsed.first().category)
         assertEquals("Preparing for GATE Computer Science", parsed.first().content)
 
         val emptyJson = """{"shouldSave": false, "memories": [{"category": "PREFERENCE", "content": "Ignored"}]}"""
-        assertTrue(FirebaseVeltrixAiClient.parseStructuredMemoryJson(emptyJson).isEmpty())
+        assertTrue(DirectGeminiAiClient.parseStructuredMemoryJson(emptyJson).isEmpty())
 
         val spoken = AndroidVeltrixVoiceController.sanitizeForSpeech("**Hello** `VELTRIX` — see [docs](https://example.com)!")
         assertEquals("Hello VELTRIX — see docs!", spoken)
