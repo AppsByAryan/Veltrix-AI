@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwitchAccount
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -73,6 +74,7 @@ import com.example.domain.model.ThemePreference
 import com.example.domain.model.UserProfileConstraints
 import com.example.domain.model.UserProfileUiState
 import com.example.domain.model.VeltrixUserSettings
+import com.example.ui.ai.AiProviderSettingsUiState
 import com.example.ui.auth.AuthUiState
 import com.example.ui.components.UserProfileAvatar
 import com.example.ui.components.VeltrixBrandHeaderLockup
@@ -92,6 +94,8 @@ fun VeltrixSettingsScreen(
     profileUiState: UserProfileUiState = UserProfileUiState.Loading,
     memoryUiState: MemoryUiState = MemoryUiState.Loading,
     historyUiState: ConversationHistoryUiState = ConversationHistoryUiState.Loading,
+    aiProviderUiState: AiProviderSettingsUiState? = null,
+    onOpenAiProviderSettings: () -> Unit = {},
     onToggleMemoryEnabled: (Boolean) -> Unit = {},
     onRetryMemoryInit: () -> Unit = {},
     onOpenMemoryManagement: () -> Unit = {},
@@ -604,6 +608,69 @@ fun VeltrixSettingsScreen(
                             text = stringResource(R.string.auth_delete_account),
                             color = StatusErrorCoral
                         )
+                    }
+                }
+            }
+        }
+
+        // 0a. Multi-Provider AI, Models & BYOK Settings Card
+        if (authenticatedUser != null) {
+            item {
+                SettingsSectionCard(title = stringResource(R.string.ai_provider_settings_section_title)) {
+                    val activeSummary = aiProviderUiState?.activeModeSummaryLabel
+                        ?: "Free Tier • Gemini 2.5 Flash"
+                    val quota = aiProviderUiState?.quotaSnapshot
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ElectricCyan.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_ai_provider_summary_badge")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Active: $activeSummary",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = ElectricCyan
+                            )
+                            if (quota != null && aiProviderUiState.preferences.accessMode == com.example.domain.model.AiAccessMode.FREE_TIER) {
+                                Text(
+                                    text = "Free Tier Quota: ${quota.dailyRemaining}/${quota.dailyLimit} today • ${quota.monthlyRemaining}/${quota.monthlyLimit} this month",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = stringResource(R.string.ai_provider_zero_budget_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Button(
+                        onClick = onOpenAiProviderSettings,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ElectricCyan,
+                            contentColor = MidnightNavy
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_open_ai_provider_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.ai_provider_manage_button))
                     }
                 }
             }

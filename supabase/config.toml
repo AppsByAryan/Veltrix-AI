@@ -34,3 +34,7 @@ verify_jwt = true
 
 [functions.gemini-live-token]
 verify_jwt = true
+
+[functions.ai-router]
+verify_jwt = true
+

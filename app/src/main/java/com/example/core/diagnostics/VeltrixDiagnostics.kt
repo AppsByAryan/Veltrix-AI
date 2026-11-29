@@ -24,7 +24,7 @@ object VeltrixDiagnostics {
 
     private val EMAIL_REGEX = Regex("[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}")
     private val SECRET_REGEX = Regex(
-        "(?:AIza[0-9A-Za-z\\-_]{16,}|sk-[A-Za-z0-9]{12,}|re_[A-Za-z0-9]{12,}|sbp_[A-Za-z0-9]{12,}|ghp_[A-Za-z0-9]{16,}|eyJ[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+|Bearer\\s+[A-Za-z0-9._~+/=\\-]+)",
+        "(?:AIza[0-9A-Za-z\\-_]{16,}|sk-[A-Za-z0-9_\\-]{12,}|re_[A-Za-z0-9_\\-]{12,}|sbp_[A-Za-z0-9_\\-]{12,}|sb_secret_[A-Za-z0-9_\\-]{8,}|ghp_[A-Za-z0-9]{16,}|eyJ[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+|Bearer\\s+[A-Za-z0-9._~+/=\\-]+|x-(?:goog-)?api-key\\s*[:=]\\s*\\S+)",
         RegexOption.IGNORE_CASE
     )
 

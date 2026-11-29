@@ -93,6 +93,7 @@ import com.example.domain.model.OrbState
 import com.example.domain.model.UserProfileUiState
 import com.example.domain.model.VeltrixUserSettings
 import com.example.ui.VeltrixUiState
+import com.example.ui.components.FreeTierQuotaExhaustedCard
 import com.example.ui.components.UserProfileAvatar
 import com.example.ui.components.VeltrixBrandHeaderLockup
 import com.example.ui.components.VeltrixVoiceOrb
@@ -126,6 +127,12 @@ fun VeltrixHomeScreen(
     memoryContextDegraded: Boolean = false,
     aiErrorMessage: String? = null,
     confirmedMemorySaveNotice: String? = null,
+    aiModeSummaryLabel: String = "Free Tier • Gemini 2.5 Flash",
+    isQuotaExhausted: Boolean = false,
+    isFreeTierDisabled: Boolean = false,
+    quotaNoticeMessage: String? = null,
+    onDismissQuotaNotice: () -> Unit = {},
+    onNavigateToAiProviderSettings: () -> Unit = {},
     onDismissMemoryNotice: () -> Unit = {},
     onDismissMemoryStatus: () -> Unit = {},
     onDismissAiError: () -> Unit = {},
@@ -224,17 +231,21 @@ fun VeltrixHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
+                        onClick = onNavigateToAiProviderSettings,
                         shape = RoundedCornerShape(50),
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
-                            ElectricCyan.copy(alpha = 0.4f)
-                        )
+                            ElectricCyan.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier.testTag("home_ai_mode_chip")
                     ) {
                         Text(
-                            text = if (authenticatedUser != null) "CLOUD AI" else "STANDBY",
+                            text = aiModeSummaryLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = ElectricCyan,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
@@ -400,6 +411,22 @@ fun VeltrixHomeScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // Zero-Budget Friendly Quota Exhausted / Kill Switch Banner
+        if ((isQuotaExhausted || isFreeTierDisabled) && !quotaNoticeMessage.isNullOrBlank()) {
+            item {
+                FreeTierQuotaExhaustedCard(
+                    message = quotaNoticeMessage,
+                    isKillSwitch = isFreeTierDisabled,
+                    onOpenAiProviderSettings = {
+                        onDismissQuotaNotice()
+                        onNavigateToAiProviderSettings()
+                    },
+                    onDismiss = onDismissQuotaNotice,
+                    modifier = Modifier.widthIn(max = 640.dp)
+                )
             }
         }
 

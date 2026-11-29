@@ -58,13 +58,17 @@ import com.example.domain.model.MemoryUiState
 import com.example.domain.model.UserProfileUiState
 import com.example.domain.model.VeltrixUserSettings
 import com.example.ui.VeltrixViewModel
+import com.example.ui.ai.AiProviderViewModel
 import com.example.ui.assistant.VeltrixAiConversationViewModel
 import com.example.ui.auth.AuthUiState
 import com.example.ui.auth.AuthViewModel
 import com.example.ui.auth.EmailAuthViewModel
+import com.example.ui.components.AiAccessChoiceDialog
+import com.example.ui.components.AiModeOnboardingNoticeDialog
 import com.example.ui.conversations.ConversationHistoryViewModel
 import com.example.ui.memory.MemoryViewModel
 import com.example.ui.profile.UserProfileViewModel
+import com.example.ui.screens.AiProviderSettingsScreen
 import com.example.ui.screens.ArchitectureOverviewScreen
 import com.example.ui.screens.CameraVisionScreen
 import com.example.ui.screens.ConversationHistoryScreen
@@ -94,6 +98,7 @@ object VeltrixRoutes {
     const val ROUTE_DEVICE_INFO = "device_information"
     const val ROUTE_ARCHITECTURE = "architecture_overview"
     const val ROUTE_SETTINGS = "settings_privacy"
+    const val ROUTE_AI_PROVIDER_SETTINGS = "ai_provider_settings"
     const val ROUTE_SENTINEL_DASHBOARD = "sentinel_security_dashboard"
     const val ROUTE_SENTINEL_REPORT = "sentinel_security_report"
     const val ROUTE_SENTINEL_THREAT_DETAIL = "sentinel_threat_detail/{findingId}"
@@ -262,6 +267,13 @@ fun VeltrixAppRoot(
                                 userUid = authState.user.uid
                             )
                         )
+                        val aiProviderViewModel: AiProviderViewModel = viewModel(
+                            key = "ai_provider_${authState.user.uid}",
+                            factory = AiProviderViewModel.provideFactory(
+                                context = context.applicationContext,
+                                userUid = authState.user.uid
+                            )
+                        )
                         VeltrixAuthenticatedWorkspace(
                             authenticatedUser = authState.user,
                             authUiState = authUiState,
@@ -272,6 +284,7 @@ fun VeltrixAppRoot(
                             conversationHistoryViewModel = conversationHistoryViewModel,
                             cameraVisionViewModel = cameraVisionViewModel,
                             sentinelSecurityViewModel = sentinelSecurityViewModel,
+                            aiProviderViewModel = aiProviderViewModel,
                             onSwitchAccount = {
                                 resolvedEmailAuthViewModel.resetFlow()
                                 authViewModel.signOut()
@@ -345,6 +358,7 @@ private fun VeltrixAuthenticatedWorkspace(
     conversationHistoryViewModel: ConversationHistoryViewModel,
     cameraVisionViewModel: CameraVisionViewModel,
     sentinelSecurityViewModel: SentinelSecurityViewModel,
+    aiProviderViewModel: AiProviderViewModel,
     onSwitchAccount: () -> Unit,
     onSignOut: () -> Unit,
     onRequestDeleteAccount: () -> Unit,
@@ -372,6 +386,7 @@ private fun VeltrixAuthenticatedWorkspace(
     val historyUiState by conversationHistoryViewModel.uiState.collectAsStateWithLifecycle()
     val visionUiState by cameraVisionViewModel.uiState.collectAsStateWithLifecycle()
     val sentinelUiState by sentinelSecurityViewModel.uiState.collectAsStateWithLifecycle()
+    val aiProviderUiState by aiProviderViewModel.uiState.collectAsStateWithLifecycle()
 
     // Automatically recover any Supabase streams that entered an Error state while offline
     // as soon as real Android connectivity returns.
@@ -405,6 +420,33 @@ private fun VeltrixAuthenticatedWorkspace(
             launchSingleTop = true
             restoreState = true
         }
+    }
+
+    // Post-login AI access mode onboarding dialogs (shown once until acknowledged, revisitable in Settings)
+    if (aiProviderUiState.showPostLoginAccessChoice) {
+        AiAccessChoiceDialog(
+            onSelectFreeTier = {
+                aiProviderViewModel.choosePostLoginAccessOption(com.example.domain.model.AiAccessMode.FREE_TIER)
+            },
+            onSelectByok = {
+                aiProviderViewModel.choosePostLoginAccessOption(com.example.domain.model.AiAccessMode.BYOK)
+            }
+        )
+    } else if (aiProviderUiState.activeOnboardingNoticeMode != null) {
+        val activeNoticeMode = aiProviderUiState.activeOnboardingNoticeMode!!
+        AiModeOnboardingNoticeDialog(
+            mode = activeNoticeMode,
+            onContinue = aiProviderViewModel::acknowledgeOnboardingNotice,
+            onOpenAiSettings = if (!aiProviderUiState.isNoticeRevisitFromSettings) {
+                {
+                    navController.navigate(VeltrixRoutes.ROUTE_AI_PROVIDER_SETTINGS) {
+                        launchSingleTop = true
+                    }
+                }
+            } else {
+                null
+            }
+        )
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -521,6 +563,16 @@ private fun VeltrixAuthenticatedWorkspace(
                             memoryContextDegraded = aiUiState.memoryContextStatus == MemoryRetrievalStatus.DEGRADED_FAILURE,
                             aiErrorMessage = aiUiState.aiErrorMessage,
                             confirmedMemorySaveNotice = aiUiState.confirmedMemorySaveNotice,
+                            aiModeSummaryLabel = aiProviderUiState.activeModeSummaryLabel,
+                            isQuotaExhausted = aiUiState.isQuotaExhausted,
+                            isFreeTierDisabled = aiUiState.isFreeTierDisabled,
+                            quotaNoticeMessage = aiUiState.quotaNoticeMessage,
+                            onDismissQuotaNotice = aiConversationViewModel::dismissQuotaNotice,
+                            onNavigateToAiProviderSettings = {
+                                navController.navigate(VeltrixRoutes.ROUTE_AI_PROVIDER_SETTINGS) {
+                                    launchSingleTop = true
+                                }
+                            },
                             onDismissMemoryNotice = memoryViewModel::dismissPersonalizationNotice,
                             onDismissMemoryStatus = memoryViewModel::clearStatusMessages,
                             onDismissAiError = aiConversationViewModel::dismissAiError,
@@ -783,6 +835,13 @@ private fun VeltrixAuthenticatedWorkspace(
                             profileUiState = profileUiState,
                             memoryUiState = memoryUiState,
                             historyUiState = historyUiState,
+                            aiProviderUiState = aiProviderUiState,
+                            onOpenAiProviderSettings = {
+                                aiProviderViewModel.refreshFreeTierQuota()
+                                navController.navigate(VeltrixRoutes.ROUTE_AI_PROVIDER_SETTINGS) {
+                                    launchSingleTop = true
+                                }
+                            },
                             onToggleMemoryEnabled = memoryViewModel::setMemoryEnabled,
                             onRetryMemoryInit = memoryViewModel::retryInitialization,
                             onOpenMemoryManagement = {
@@ -836,6 +895,28 @@ private fun VeltrixAuthenticatedWorkspace(
                             onBack = {
                                 if (!navController.popBackStack()) {
                                     navigateTopLevel(VeltrixRoutes.ROUTE_HOME)
+                                }
+                            }
+                        )
+                    }
+
+                    composable(VeltrixRoutes.ROUTE_AI_PROVIDER_SETTINGS) {
+                        AiProviderSettingsScreen(
+                            uiState = aiProviderUiState,
+                            onRequestModeSwitch = aiProviderViewModel::requestAccessModeSwitch,
+                            onConfirmModeSwitch = aiProviderViewModel::confirmPendingModeSwitch,
+                            onCancelModeSwitch = aiProviderViewModel::cancelPendingModeSwitch,
+                            onSelectProvider = aiProviderViewModel::selectProvider,
+                            onSelectModel = aiProviderViewModel::selectModel,
+                            onDraftApiKeyChanged = aiProviderViewModel::onDraftApiKeyChanged,
+                            onValidateAndSaveKey = aiProviderViewModel::validateAndSaveByokKey,
+                            onDeleteKey = aiProviderViewModel::deleteByokKey,
+                            onRefreshQuota = aiProviderViewModel::refreshFreeTierQuota,
+                            onReopenInfoNotice = aiProviderViewModel::reopenInfoNotice,
+                            onDismissMessages = aiProviderViewModel::dismissMessages,
+                            onBack = {
+                                if (!navController.popBackStack()) {
+                                    navigateTopLevel(VeltrixRoutes.ROUTE_SETTINGS)
                                 }
                             }
                         )

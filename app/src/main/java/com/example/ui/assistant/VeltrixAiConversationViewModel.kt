@@ -21,6 +21,7 @@ import com.example.core.voice.DirectGeminiLiveVoiceClient
 import com.example.core.voice.LiveVoiceSessionClient
 import com.example.core.voice.VoiceSessionController
 import com.example.domain.model.ActionSafetyLevel
+import com.example.domain.model.AiProviderException
 import com.example.domain.model.AssistantLanguage
 import com.example.domain.model.AuthenticatedUser
 import com.example.domain.model.ConversationEntry
@@ -66,7 +67,10 @@ data class VeltrixAiUiState(
     val isRecordingForTranscription: Boolean = false,
     val isTranscribingAudio: Boolean = false,
     val transcribedAudioText: String = "",
-    val transcriptionErrorMessage: String? = null
+    val transcriptionErrorMessage: String? = null,
+    val isQuotaExhausted: Boolean = false,
+    val isFreeTierDisabled: Boolean = false,
+    val quotaNoticeMessage: String? = null
 )
 
 /**
@@ -867,7 +871,10 @@ class VeltrixAiConversationViewModel(
                     isListening = false,
                     isSpeaking = false,
                     streamingResponse = "",
-                    aiErrorMessage = null
+                    aiErrorMessage = null,
+                    isQuotaExhausted = false,
+                    isFreeTierDisabled = false,
+                    quotaNoticeMessage = null
                 )
             }
 
@@ -947,7 +954,9 @@ class VeltrixAiConversationViewModel(
                     isError = true
                 )
                 val clearMessage = e.localizedMessage?.takeIf { it.isNotBlank() }
-                    ?: "VELTRIX could not reach Gemini right now. Please check your connection and try again."
+                    ?: "VELTRIX could not reach the selected AI provider right now. Please check your connection and try again."
+                val quotaHit = e is AiProviderException.QuotaExhaustedException
+                val freeDisabled = e is AiProviderException.FreeTierDisabledException
                 _uiState.update {
                     it.copy(
                         orbState = OrbState.ERROR,
@@ -956,7 +965,10 @@ class VeltrixAiConversationViewModel(
                         isSpeaking = false,
                         streamingResponse = "",
                         liveTranscript = "",
-                        aiErrorMessage = clearMessage
+                        isQuotaExhausted = quotaHit,
+                        isFreeTierDisabled = freeDisabled,
+                        quotaNoticeMessage = if (quotaHit || freeDisabled) clearMessage else null,
+                        aiErrorMessage = if (quotaHit || freeDisabled) null else clearMessage
                     )
                 }
                 return@launch
@@ -1165,6 +1177,16 @@ class VeltrixAiConversationViewModel(
         _uiState.update { it.copy(confirmedMemorySaveNotice = null) }
     }
 
+    fun dismissQuotaNotice() {
+        _uiState.update {
+            it.copy(
+                isQuotaExhausted = false,
+                isFreeTierDisabled = false,
+                quotaNoticeMessage = null
+            )
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         activeGenerationJob?.cancel()
@@ -1218,7 +1240,7 @@ class VeltrixAiConversationViewModel(
                 val container = SupabaseClientProvider.get(appContext)
                 val memoryManager = MemoryManager(container.userRepository, container.memoryRepository)
                 val retriever = MemoryContextRetriever(container.memoryRepository)
-                val aiClient = DirectGeminiAiClient(container.httpClient)
+                val aiClient = container.createMultiProviderAiClient(authenticatedUser.uid)
                 val voiceController = AndroidVeltrixVoiceController(appContext)
                 val liveVoiceClient = DirectGeminiLiveVoiceClient(appContext, container.httpClient)
                 val audioRecorder = AndroidAudioRecorder(appContext)

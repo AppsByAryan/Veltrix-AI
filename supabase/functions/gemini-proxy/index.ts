@@ -1,5 +1,7 @@
 import { buildCorsHeaders, jsonResponse } from "../_shared/cors.ts";
 import { createServiceRoleClient } from "../_shared/supabaseOtpStore.ts";
+import { enforceFreeTierGuard } from "../_shared/zeroBudgetGuard.ts";
+import { mapUpstreamGeminiFailure } from "../_shared/zeroBudgetPolicy.ts";
 
 const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 const MODEL_CONVERSATION = Deno.env.get("GEMINI_CONVERSATION_MODEL") ?? "gemini-2.5-flash";
@@ -75,6 +77,21 @@ Deno.serve(async (request: Request): Promise<Response> => {
   }
 
   const action = String(body?.action ?? "").trim();
+  const targetModel =
+    action === "extract_memory"
+      ? MODEL_MEMORY
+      : action === "analyze_vision"
+        ? MODEL_VISION
+        : action === "transcribe_audio"
+          ? MODEL_AUDIO
+          : MODEL_CONVERSATION;
+
+  // Zero-Budget Guard: legacy gemini-proxy cannot bypass kill switch, quotas, or free allowlist
+  const guard = await enforceFreeTierGuard(request, userId, "gemini", targetModel, action || "gemini_proxy");
+  if (!guard.allowed && guard.response) {
+    return guard.response;
+  }
+
   const corsHeaders = buildCorsHeaders(request);
 
   try {
@@ -125,11 +142,8 @@ Deno.serve(async (request: Request): Promise<Response> => {
       );
 
       if (!upstream.ok || !upstream.body) {
-        return jsonResponse(
-          request,
-          { error: `Gemini service returned HTTP ${upstream.status}.`, reason: "GEMINI_UPSTREAM_ERROR" },
-          502,
-        );
+        const mapped = mapUpstreamGeminiFailure(upstream.status);
+        return jsonResponse(request, { error: mapped.error, reason: mapped.reason }, mapped.httpStatus);
       }
 
       return new Response(upstream.body, {
@@ -167,11 +181,8 @@ Deno.serve(async (request: Request): Promise<Response> => {
       );
 
       if (!upstream.ok) {
-        return jsonResponse(
-          request,
-          { error: `Gemini memory extraction returned HTTP ${upstream.status}.`, reason: "GEMINI_UPSTREAM_ERROR" },
-          502,
-        );
+        const mapped = mapUpstreamGeminiFailure(upstream.status);
+        return jsonResponse(request, { error: mapped.error, reason: mapped.reason }, mapped.httpStatus);
       }
       const data = await upstream.json();
       return jsonResponse(request, { text: extractTextFromCandidate(data) }, 200);
@@ -218,11 +229,8 @@ Deno.serve(async (request: Request): Promise<Response> => {
       );
 
       if (!upstream.ok) {
-        return jsonResponse(
-          request,
-          { error: `Gemini audio transcription returned HTTP ${upstream.status}.`, reason: "GEMINI_UPSTREAM_ERROR" },
-          502,
-        );
+        const mapped = mapUpstreamGeminiFailure(upstream.status);
+        return jsonResponse(request, { error: mapped.error, reason: mapped.reason }, mapped.httpStatus);
       }
       const data = await upstream.json();
       return jsonResponse(request, { text: extractTextFromCandidate(data).trim() }, 200);
@@ -275,11 +283,8 @@ Deno.serve(async (request: Request): Promise<Response> => {
       );
 
       if (!upstream.ok) {
-        return jsonResponse(
-          request,
-          { error: `Gemini vision analysis returned HTTP ${upstream.status}.`, reason: "GEMINI_UPSTREAM_ERROR" },
-          502,
-        );
+        const mapped = mapUpstreamGeminiFailure(upstream.status);
+        return jsonResponse(request, { error: mapped.error, reason: mapped.reason }, mapped.httpStatus);
       }
       const data = await upstream.json();
       return jsonResponse(request, { text: extractTextFromCandidate(data).trim() }, 200);

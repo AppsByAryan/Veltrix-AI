@@ -258,7 +258,7 @@ class CameraVisionViewModel(
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 val container = SupabaseClientProvider.get(context.applicationContext)
                 val retriever = MemoryContextRetriever(container.memoryRepository)
-                val aiClient = DirectGeminiAiClient(container.httpClient)
+                val aiClient = container.createMultiProviderAiClient(authenticatedUser.uid)
                 return CameraVisionViewModel(
                     aiClient = aiClient,
                     memoryContextRetriever = retriever,

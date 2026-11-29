@@ -193,4 +193,9 @@
     <string name="sentinel_demo_banner_text">Stage 1 Foundation Demo: Scores and findings below are clearly labelled simulated examples — not an active scan of your installed apps or files. Real device scanners arrive in Stage 2+.</string>
     <string name="sentinel_report_title">Security Assessment Report</string>
     <string name="sentinel_threat_details_title">Security Finding Details</string>
+
+    <!-- Multi-Provider AI & Zero-Budget Protection -->
+    <string name="ai_provider_settings_section_title">AI PROVIDERS, MODELS &amp; BYOK</string>
+    <string name="ai_provider_manage_button">Configure AI Provider &amp; Keys</string>
+    <string name="ai_provider_zero_budget_note">Switch anytime between VELTRIX Free Tier (Google Gemini free tier with strict zero-budget limits) and Bring Your Own API Key (Google Gemini, OpenAI, Anthropic, or OpenRouter encrypted locally via Android Keystore).</string>
 </resources>

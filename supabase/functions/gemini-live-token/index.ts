@@ -1,5 +1,7 @@
 import { buildCorsHeaders, jsonResponse } from "../_shared/cors.ts";
 import { createServiceRoleClient } from "../_shared/supabaseOtpStore.ts";
+import { enforceFreeTierGuard } from "../_shared/zeroBudgetGuard.ts";
+import { mapUpstreamGeminiFailure } from "../_shared/zeroBudgetPolicy.ts";
 
 const LIVE_MODEL = Deno.env.get("GEMINI_LIVE_MODEL") ?? "gemini-2.5-flash-native-audio-preview-12-2025";
 const LIVE_WS_ENDPOINT =
@@ -38,6 +40,18 @@ Deno.serve(async (request: Request): Promise<Response> => {
       return jsonResponse(request, { error: "Invalid or expired session.", reason: "UNAUTHORIZED" }, 401);
     }
 
+    // Zero-Budget Guard: enforce kill switch, free-model allowlist, rate limit, and daily/monthly quotas
+    const guard = await enforceFreeTierGuard(
+      request,
+      userData.user.id,
+      "gemini",
+      LIVE_MODEL,
+      "live_voice_token",
+    );
+    if (!guard.allowed && guard.response) {
+      return guard.response;
+    }
+
     const nowMs = Date.now();
     const expireTime = new Date(nowMs + 30 * 60 * 1000).toISOString();
     const newSessionExpireTime = new Date(nowMs + 2 * 60 * 1000).toISOString();
@@ -56,10 +70,11 @@ Deno.serve(async (request: Request): Promise<Response> => {
     });
 
     if (!upstream.ok) {
+      const mapped = mapUpstreamGeminiFailure(upstream.status);
       return jsonResponse(
         request,
-        { error: `Unable to mint Gemini Live token (HTTP ${upstream.status}).`, reason: "TOKEN_MINT_FAILED" },
-        502,
+        { error: mapped.error, reason: mapped.reason === "GEMINI_QUOTA_EXHAUSTED" ? mapped.reason : "TOKEN_MINT_FAILED" },
+        mapped.httpStatus,
       );
     }
 
