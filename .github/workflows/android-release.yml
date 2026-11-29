@@ -40,6 +40,15 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/veltrix-release.jks"
           echo "KEYSTORE_PATH=$RUNNER_TEMP/veltrix-release.jks" >> "$GITHUB_ENV"
 
+      - name: Configure public Supabase client values
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          test -n "$SUPABASE_URL" || (echo "Missing GitHub Actions secret: SUPABASE_URL" && exit 1)
+          test -n "$SUPABASE_ANON_KEY" || (echo "Missing GitHub Actions secret: SUPABASE_ANON_KEY" && exit 1)
+          printf 'SUPABASE_URL=%s\nSUPABASE_ANON_KEY=%s\n' "$SUPABASE_URL" "$SUPABASE_ANON_KEY" > .env
+
       - name: Build signed release APK
         run: gradle :app:assembleRelease
 
