@@ -65,6 +65,7 @@
     <string name="auth_reset_password_button">Send Reset Link</string>
     <string name="auth_back_to_sign_in">Back to Password Sign In</string>
     <string name="auth_continue_with_google">Continue with Google</string>
+    <string name="auth_sign_in_google">Sign in with Google</string>
     <string name="auth_launching_google">Opening Google sign-in…</string>
     <string name="auth_or_divider">OR CONTINUE WITH</string>
 
