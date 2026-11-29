@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -73,6 +74,10 @@ import com.example.ui.screens.VeltrixHomeScreen
 import com.example.ui.screens.VeltrixOnboardingScreen
 import com.example.ui.screens.VeltrixSettingsScreen
 import com.example.ui.screens.VeltrixSplashScreen
+import com.example.ui.security.SecurityDashboardScreen
+import com.example.ui.security.SecurityReportScreen
+import com.example.ui.security.SentinelSecurityViewModel
+import com.example.ui.security.ThreatDetailsScreen
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.vision.CameraVisionViewModel
 
@@ -87,6 +92,12 @@ object VeltrixRoutes {
     const val ROUTE_DEVICE_INFO = "device_information"
     const val ROUTE_ARCHITECTURE = "architecture_overview"
     const val ROUTE_SETTINGS = "settings_privacy"
+    const val ROUTE_SENTINEL_DASHBOARD = "sentinel_security_dashboard"
+    const val ROUTE_SENTINEL_REPORT = "sentinel_security_report"
+    const val ROUTE_SENTINEL_THREAT_DETAIL = "sentinel_threat_detail/{findingId}"
+
+    fun sentinelThreatDetailRoute(findingId: String): String =
+        "sentinel_threat_detail/${android.net.Uri.encode(findingId)}"
 }
 
 private data class TopLevelNavItem(
@@ -104,6 +115,12 @@ private val topLevelDestinations = listOf(
         testTag = "nav_home"
     ),
     TopLevelNavItem(
+        route = VeltrixRoutes.ROUTE_SENTINEL_DASHBOARD,
+        label = "Security",
+        icon = Icons.Default.Shield,
+        testTag = "nav_security"
+    ),
+    TopLevelNavItem(
         route = VeltrixRoutes.ROUTE_SCREEN_UNDERSTANDING,
         label = "Vision",
         icon = Icons.AutoMirrored.Filled.ScreenShare,
@@ -114,12 +131,6 @@ private val topLevelDestinations = listOf(
         label = "Device",
         icon = Icons.Default.Memory,
         testTag = "nav_device"
-    ),
-    TopLevelNavItem(
-        route = VeltrixRoutes.ROUTE_ARCHITECTURE,
-        label = "Phases",
-        icon = Icons.Default.AccountTree,
-        testTag = "nav_architecture"
     ),
     TopLevelNavItem(
         route = VeltrixRoutes.ROUTE_SETTINGS,
@@ -214,6 +225,12 @@ fun VeltrixAppRoot(
                                 authenticatedUser = authState.user
                             )
                         )
+                        val sentinelSecurityViewModel: SentinelSecurityViewModel = viewModel(
+                            key = "sentinel_security_${authState.user.uid}",
+                            factory = SentinelSecurityViewModel.provideFactory(
+                                userUid = authState.user.uid
+                            )
+                        )
                         VeltrixAuthenticatedWorkspace(
                             authenticatedUser = authState.user,
                             authUiState = authUiState,
@@ -223,6 +240,7 @@ fun VeltrixAppRoot(
                             aiConversationViewModel = aiConversationViewModel,
                             conversationHistoryViewModel = conversationHistoryViewModel,
                             cameraVisionViewModel = cameraVisionViewModel,
+                            sentinelSecurityViewModel = sentinelSecurityViewModel,
                             onSwitchAccount = {
                                 activity?.let { authViewModel.switchAccount(ActivityAuthHost(it)) }
                             },
@@ -290,6 +308,7 @@ private fun VeltrixAuthenticatedWorkspace(
     aiConversationViewModel: VeltrixAiConversationViewModel,
     conversationHistoryViewModel: ConversationHistoryViewModel,
     cameraVisionViewModel: CameraVisionViewModel,
+    sentinelSecurityViewModel: SentinelSecurityViewModel,
     onSwitchAccount: () -> Unit,
     onSignOut: () -> Unit,
     onRequestDeleteAccount: () -> Unit,
@@ -316,6 +335,7 @@ private fun VeltrixAuthenticatedWorkspace(
     val aiUiState by aiConversationViewModel.uiState.collectAsStateWithLifecycle()
     val historyUiState by conversationHistoryViewModel.uiState.collectAsStateWithLifecycle()
     val visionUiState by cameraVisionViewModel.uiState.collectAsStateWithLifecycle()
+    val sentinelUiState by sentinelSecurityViewModel.uiState.collectAsStateWithLifecycle()
 
     // Automatically recover any Firestore streams that entered an Error state while offline
     // as soon as real Android connectivity returns.
@@ -532,6 +552,9 @@ private fun VeltrixAuthenticatedWorkspace(
                             onNavigateToScreenUnderstanding = {
                                 navigateTopLevel(VeltrixRoutes.ROUTE_SCREEN_UNDERSTANDING)
                             },
+                            onNavigateToSentinelSecurity = {
+                                navigateTopLevel(VeltrixRoutes.ROUTE_SENTINEL_DASHBOARD)
+                            },
                             onNavigateToDeviceInfo = {
                                 veltrixViewModel.refreshDeviceIntelligence()
                                 navigateTopLevel(VeltrixRoutes.ROUTE_DEVICE_INFO)
@@ -639,6 +662,55 @@ private fun VeltrixAuthenticatedWorkspace(
                             onBack = {
                                 if (!navController.popBackStack()) {
                                     navigateTopLevel(VeltrixRoutes.ROUTE_HOME)
+                                }
+                            }
+                        )
+                    }
+
+                    composable(VeltrixRoutes.ROUTE_SENTINEL_DASHBOARD) {
+                        SecurityDashboardScreen(
+                            uiState = sentinelUiState,
+                            onStartAssessment = sentinelSecurityViewModel::startSecurityAssessment,
+                            onCancelAssessment = sentinelSecurityViewModel::cancelSecurityAssessment,
+                            onOpenFullReport = {
+                                navController.navigate(VeltrixRoutes.ROUTE_SENTINEL_REPORT) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onSelectReportHistory = sentinelSecurityViewModel::selectReport,
+                            onOpenFindingDetail = { findingId ->
+                                navController.navigate(VeltrixRoutes.sentinelThreatDetailRoute(findingId)) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onDismissError = sentinelSecurityViewModel::dismissError
+                        )
+                    }
+
+                    composable(VeltrixRoutes.ROUTE_SENTINEL_REPORT) {
+                        SecurityReportScreen(
+                            report = sentinelUiState.activeReport,
+                            onOpenFindingDetail = { findingId ->
+                                navController.navigate(VeltrixRoutes.sentinelThreatDetailRoute(findingId)) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onBack = {
+                                if (!navController.popBackStack()) {
+                                    navigateTopLevel(VeltrixRoutes.ROUTE_SENTINEL_DASHBOARD)
+                                }
+                            }
+                        )
+                    }
+
+                    composable(VeltrixRoutes.ROUTE_SENTINEL_THREAT_DETAIL) { backStackEntry ->
+                        val encodedId = backStackEntry.arguments?.getString("findingId").orEmpty()
+                        val findingId = android.net.Uri.decode(encodedId)
+                        ThreatDetailsScreen(
+                            finding = sentinelUiState.findFinding(findingId),
+                            onBack = {
+                                if (!navController.popBackStack()) {
+                                    navigateTopLevel(VeltrixRoutes.ROUTE_SENTINEL_DASHBOARD)
                                 }
                             }
                         )

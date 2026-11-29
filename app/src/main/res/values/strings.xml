@@ -149,4 +149,13 @@
     <string name="vision_analyzing_label">Analysing captured frame with Gemini Vision…</string>
     <string name="vision_result_header">VELTRIX VISION ANALYSIS</string>
     <string name="vision_no_camera_error">No compatible camera hardware was detected on this device.</string>
+
+    <!-- Sentinel AI Security Subsystem (Stage 1) -->
+    <string name="sentinel_title">Sentinel AI</string>
+    <string name="sentinel_subtitle">VELTRIX Mobile Security Engine</string>
+    <string name="sentinel_rate_device_action">Rate My Device\'s Security</string>
+    <string name="sentinel_cancel_scan_action">Cancel Assessment</string>
+    <string name="sentinel_demo_banner_text">Stage 1 Foundation Demo: Scores and findings below are clearly labelled simulated examples — not an active scan of your installed apps or files. Real device scanners arrive in Stage 2+.</string>
+    <string name="sentinel_report_title">Security Assessment Report</string>
+    <string name="sentinel_threat_details_title">Security Finding Details</string>
 </resources>

@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "VELTRIX"
 
 include(":app")
+include(":sentinel-core")

@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AssistChip
@@ -144,6 +145,7 @@ fun VeltrixHomeScreen(
     onNavigateToConversationHistory: () -> Unit = {},
     onNavigateToMemoryManagement: () -> Unit = {},
     onNavigateToScreenUnderstanding: () -> Unit,
+    onNavigateToSentinelSecurity: () -> Unit = {},
     onNavigateToDeviceInfo: () -> Unit,
     onNavigateToArchitecture: () -> Unit,
     onNavigateToSettings: () -> Unit,
@@ -1175,6 +1177,76 @@ fun VeltrixHomeScreen(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                // Featured Sentinel AI Security Subsystem Entry Card
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    ElectricCyan.copy(alpha = 0.5f),
+                                    VeltrixViolet.copy(alpha = 0.5f)
+                                )
+                            ),
+                            shape = RoundedCornerShape(20.dp)
+                        )
+                        .testTag("shortcut_sentinel_security")
+                        .clickable(onClick = onNavigateToSentinelSecurity),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            ElectricCyan.copy(alpha = 0.22f),
+                                            VeltrixViolet.copy(alpha = 0.24f)
+                                        )
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Shield,
+                                contentDescription = "Sentinel AI Security",
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "Sentinel AI • Rate My Device's Security",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Open Security Dashboard, weighted 100-point assessment & Stage 1 demo report",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
